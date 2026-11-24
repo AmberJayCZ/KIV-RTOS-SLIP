@@ -9,18 +9,9 @@ constexpr auto SLIP_DR_OUT_BUFF_SIZE = 1 << 14;	// Size of SLIP driver output bu
 constexpr auto SLIP_SO_INP_BUFF_SIZE = 1 << 12;	// Size of SLIP socket input buffer
 constexpr auto SLIP_TB_SIZE = 1 << 10;			// Size of SLIP transform buffer
 
-constexpr auto SLIP_TB_DECD_SIZE = 24;	// Portion of SLIP transform buffer used for decoding recieved data
-constexpr auto SLIP_TB_RECV_SIZE = SLIP_TB_SIZE - SLIP_TB_DECD_SIZE;	// Portion of transform buffer used to store decoded bytes
-
-
-
 // TODO: testing
 /* Encodes at most max(data_len, buffer_len - 1) characters into buffer in accordance with SLIP encoding. Returns number of written bytes. Parameter end_position is index in data stream where encoding was stopped and end_tag is true if END was appended to message. If end_position < data_len or !end_tag then buffer needs to be flushed and encoding continued from end_position. Note that end_position and end_tag are reset upon calling to 0 and false respectively. */
 uint32_t SLIP_Encode(const char* data, const uint32_t data_len, char* buffer, const uint32_t buffer_len, uint32_t& end_position, bool& end_tag);
-
-// TODO: testing
-/* Decodes at most max(data_len - 1, buffer_len) characters from data into buffer, returns number of decoded characters in buffer. Parameter end_position is index in data stream where decoding was stopped and end_tag is set if data[end_position] is END. If end_position < data_len or !end_tag then message was not decoded entirely, buffer needs to be flushed and decoding continued from end_position. Note that end_position and end_tag are reset upon calling to 0 and false respectively. */
-uint32_t SLIP_Decode(const char* data, const uint32_t data_len, char* buffer, const uint32_t buffer_len, uint32_t& end_position, bool& end_tag);
 
 
 
@@ -93,11 +84,24 @@ class CSLIP_Socket : public CINet_Socket {
 class CSLIP_Driver : public IFilesystem_Driver {
 	private:
 		NonBlocking_Circular_Buffer_Queue<char, SLIP_DR_OUT_BUFF_SIZE> send_buff;
-		char transform_buff[SLIP_TB_SIZE];
 		mutex_t driver_mtx;
 		CSLIP_Socket* bound[SLIP_MAX_BOUND_SOCKETS];
 		uint32_t sock_count;
 		IFile* uart_file;
+
+		char rx_frame[SLIP_TB_SIZE];
+		uint32_t rx_frame_len;
+		bool rx_escape;
+		bool rx_ignore;
+
+		/**
+		 * \brief Parses and routes one complete SLIP frame.
+		 * \param frame Decoded frame bytes.
+		 * \param length Number of decoded bytes.
+		 * \return True when the frame was delivered to a bound socket.
+		 * \remark Only fixed-header IPv4/UDP frames are supported by this minimal network stack.
+		 */
+		bool Process_Frame(const char* frame, const uint32_t length);
 
 	public:
 		CSLIP_Driver();
@@ -122,8 +126,11 @@ class CSLIP_Driver : public IFilesystem_Driver {
 		// Unlocks mutex
 		void Unlock_Buffer();
 
-		// Main function
-		void Run_Driver();
+		/**
+		 * \brief Advances SLIP reception and transmission without blocking.
+		 * \remark Called from socket syscalls so the network stack needs no dedicated kernel task.
+		 */
+		void Run_Driver_Step();
 
 		// IFS_Driver interface methods
 

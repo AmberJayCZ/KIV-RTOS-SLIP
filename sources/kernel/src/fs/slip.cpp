@@ -35,32 +35,6 @@ uint32_t SLIP_Encode(const char* data, const uint32_t data_len, char* buffer, co
 	return written;
 }
 
-uint32_t SLIP_Decode(const char* data, const uint32_t data_len, char* buffer, const uint32_t buffer_len, uint32_t& end_position, bool& end_tag) {
-	uint32_t decoded = 0;
-
-	for (end_position = 0, end_tag = false; end_position < data_len - 1 && decoded < buffer_len && data[end_position] != END; end_position++) {
-		if (data[end_position] == ESC && data[end_position + 1] == ESC_END) {
-			buffer[decoded++] = END;
-			end_position++; /* Increment end_position by 2 because 2 chars were processed */
-		}
-
-		else if (data[end_position] == ESC && data[end_position + 1] == ESC_ESC) {
-			buffer[decoded++] = ESC;
-			end_position++; /* Increment end_position by 2 because 2 chars were processed */
-		}
-
-		else {
-			buffer[decoded++] = data[end_position];
-		}
-	}
-
-	if (end_position < data_len && data[end_position] == END) {
-		end_tag = true; /* END tag detected */
-	}
-
-	return decoded;
-}
-
 // ===================== SLIP socket ================================
 
 CSLIP_Socket::CSLIP_Socket(NFile_Open_Mode mode) : CINet_Socket(mode) {  }
@@ -87,16 +61,26 @@ uint32_t CSLIP_Socket::Send(const char* buff, const uint32_t num) {
 	return Send_To(buff, num, remote_addr);
 }
 
-// TODO: TEST
+/**
+ * \brief Sends one UDP datagram through the SLIP driver.
+ * \param buff UDP payload bytes.
+ * \param num Payload length.
+ * \param addr Destination endpoint.
+ * \return Number of payload bytes accepted, or INET_SOCKET_ERROR on failure.
+ * \remark The socket is connected, so the datagram always uses the configured remote endpoint.
+ * \remark Header encoding, payload encoding and queueing happen before the UART is pumped, so a small datagram is transmitted in one step.
+ */
 uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address_Container& addr) {
 	if (mode == NFile_Open_Mode::Read_Only)
 		return INET_SOCKET_ERROR;
 
-	uint32_t sent = 0;
+	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, num);
+	if (header_len == 0)
+		return INET_SOCKET_ERROR;
+
 	uint32_t endpos = 0;
 	bool finished = false;
 
-	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, num);
 	const auto header_enc = SLIP_Encode(send_transform_buff, header_len, &send_transform_buff[header_len], SLIP_TB_SIZE - header_len, endpos, finished);
 	// We assume that headers and their encoded copies can fit into a 1KiB buffer
 
@@ -107,20 +91,20 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	// Get exclusive access to output queue
 	fsSLIP_Driver.Lock_Buffer();
 
-	sent += fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], msg_enc + header_enc - 1);
+	fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], msg_enc + header_enc - 1);
 	// -1 because header_enc includes the END tag we overwrote
 
 	// If encoding was not completed, we encode and send the rest of the message
 	while (!finished) {
 		msg_enc = SLIP_Encode(&buff[str_idx], num - str_idx, send_transform_buff, SLIP_TB_SIZE, endpos, finished);
 		str_idx += endpos;
-		sent += fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc);
-		
+		fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc);
 	}
 
 	// Release access to buffer
 	fsSLIP_Driver.Unlock_Buffer();
-	return sent;
+	fsSLIP_Driver.Run_Driver_Step();
+	return num;
 }
 
 uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
@@ -141,6 +125,8 @@ uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
 uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Container& addr) {
 	if (mode == NFile_Open_Mode::Write_Only)
 		return INET_SOCKET_ERROR;
+
+	fsSLIP_Driver.Run_Driver_Step();
 
 	if (recv_buff.Empty())
 		return 0;
@@ -285,7 +271,7 @@ bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
 // ========================================= SLIP Driver ======================================
 
 CSLIP_Driver::CSLIP_Driver()
-	: sock_count(0), uart_file(nullptr) {
+	: sock_count(0), uart_file(nullptr), rx_frame_len(0), rx_escape(false), rx_ignore(false) {
 	// Create mutex
 	driver_mtx = mutex_create("slip_mtx");
 
@@ -307,7 +293,7 @@ bool CSLIP_Driver::Register_Socket(CSLIP_Socket* socket) {
 		; /* Active wait until mutex acquired */
 	}
 
-	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
+	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		if (!bound[i]) {
 			bound[i] = socket;
 			break;
@@ -367,82 +353,112 @@ void CSLIP_Driver::Unlock_Buffer() {
 	mutex_unlock(driver_mtx);
 }
 
-void CSLIP_Driver::Run_Driver() {
-	bool ignore = false;	// Ignoring incoming data
-	uint32_t read = 0;		// Number of bytes read from UART buffer
-	uint32_t send = 0;		// Number of outcoming bytes to send
-	uint32_t partial_recv_idx = 0;	// Index of end of partial message in buffer (i. e. "append" position to continue decoding)
-	
-	while (true) {
-		read = uart_file->Read(transform_buff, SLIP_TB_DECD_SIZE);
+/**
+ * \brief Parses and routes one complete SLIP frame.
+ * \param frame Decoded frame bytes.
+ * \param length Number of decoded bytes.
+ * \return True when the frame was delivered to a bound socket.
+ * \remark Only fixed-header IPv4/UDP frames are supported by this minimal network stack.
+ */
+bool CSLIP_Driver::Process_Frame(const char* frame, const uint32_t length) {
+	if (length < sizeof(TIPv4_Header) + sizeof(TUDP_Header))
+		return false;
 
-		if (read > 0) {
-			uint32_t processed = 0;	// Number of recieved bytes processed
-			uint32_t end_pos = 0;	// Index in decoded data string where decoding stopped
+	NInternet_Protocol ip = NInternet_Protocol::V4;
+	NTransport_Protocol tp = NTransport_Protocol::UDP;
+	auto src = Get_Addr_Container(ip);
+	auto dst = Get_Addr_Container(ip);
+	uint32_t iph_len = 0;
+	uint32_t ip_total_len = 0;
 
-			// TODO: Test address comparison on sockets and determine where the address should go when end tag reached
-			// TODO: Validate checksums
+	if (!_parse_ip_header(frame, ip, tp, src, dst, iph_len, ip_total_len))
+		return false;
 
-			// We need to process all incoming data
-			while (processed != read) {
-				bool end_tag = false;	// End tag present in incoming data
-				uint32_t decoded = 0;	// Number of bytes decoded from incoming data
+	if (ip != NInternet_Protocol::V4 || tp != NTransport_Protocol::UDP ||
+		iph_len != sizeof(TIPv4_Header) || ip_total_len != length)
+		return false;
 
-				// Ignoring incoming data
-				while (ignore && processed != read) {
-					SLIP_Decode(transform_buff, read - processed, &transform_buff[SLIP_TB_DECD_SIZE], SLIP_TB_RECV_SIZE, end_pos, end_tag);
-					processed += end_pos; // Endpos is position in string where decoding stopped
-					ignore = end_tag == true; // Stop ignoring if end of message is reached
+	if (!_verify_header_checksums(frame, ip, iph_len, tp))
+		return false;
 
-					if (!ignore)
-						processed++; // If ignoring stopped => trans_buff[processed] would be END tag, so we skip it
-				}
+	uint32_t tph_len = 0;
+	uint32_t udp_total_len = 0;
+	if (!_parse_tp_header(&frame[iph_len], tp, src, dst, tph_len, udp_total_len))
+		return false;
 
-				// Processing until end of message, data limit or buffer limit
-				while (!end_tag && processed != read) {
-					decoded += SLIP_Decode(&transform_buff[processed], read - processed, &transform_buff[SLIP_TB_DECD_SIZE + decoded], SLIP_TB_RECV_SIZE - decoded, end_pos, end_tag); // Decode from last position
-					processed += end_pos; // Endpos is position in string where decoding stopped
+	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len ||
+		udp_total_len < tph_len)
+		return false;
 
-					if (decoded >= SLIP_TB_RECV_SIZE && !end_tag) {
-						ignore = true; // If we ran out of buffer space and message did not end, ignore rest
-						break;
-					}
-				}
+	for (auto* socket : bound) {
+		if (socket && socket->Compare_Local_Bind(dst, tp))
+			return socket->Buffer_Write(frame, length) == length;
+	}
 
-				// If message parsing completed, we process it
-				if (end_tag) {
-					processed++; // If end tag was found, then trans_buff[processed] would be END tag, so we skip it for subsequent decoding
-					NInternet_Protocol ip = NInternet_Protocol::V4;			// Placeholder for referencing parsed IP
-					NTransport_Protocol tp = NTransport_Protocol::UDP;		// Placeholder for referencing parsed TP
-					TIP_Address_Container in_dst = Get_Addr_Container(ip);	// Container for destination address
-					uint32_t ihl = reinterpret_cast<TIP_Header_Pretext*>(&transform_buff[SLIP_TB_DECD_SIZE])->IHL * 4;
+	return false;
+}
 
-					if (_verify_header_checksums(&transform_buff[SLIP_TB_DECD_SIZE], ip, ihl, tp)) {
-						const auto thl = _get_header_length(tp);
-						const auto msl = _get_data_length(&transform_buff[SLIP_TB_DECD_SIZE + ihl], tp);
+void CSLIP_Driver::Run_Driver_Step() {
+	if (!uart_file)
+		return;
 
-						// Header lengths + payload length need to sum up to number of decoded charcters
-						if (ihl + thl + msl == decoded) {
-							// Iterate through sockets to find the target
-							for (auto sock : bound) {
-								if (sock && sock->Compare_Local_Bind(in_dst, tp)) {
-									sock->Buffer_Write(&transform_buff[SLIP_TB_DECD_SIZE], decoded);
-								}
-							}
-						}
-					}
-				}
+	char uart_buff[64];
+	uint32_t read = 0;
 
-				// Repeat until all recieved bytes are processed
+	while ((read = uart_file->Read(uart_buff, sizeof(uart_buff))) > 0) {
+		for (uint32_t i = 0; i < read; i++) {
+			uint8_t c = static_cast<uint8_t>(uart_buff[i]);
+
+			if (c == static_cast<uint8_t>(END)) {
+				if (rx_frame_len > 0 && !rx_ignore && !rx_escape)
+					Process_Frame(rx_frame, rx_frame_len);
+
+				rx_frame_len = 0;
+				rx_escape = false;
+				rx_ignore = false;
+				continue;
 			}
+
+			if (rx_ignore)
+				continue;
+
+			if (rx_escape) {
+				rx_escape = false;
+
+				if (c == static_cast<uint8_t>(ESC_END))
+					c = static_cast<uint8_t>(END);
+				else if (c == static_cast<uint8_t>(ESC_ESC))
+					c = static_cast<uint8_t>(ESC);
+				else {
+					rx_ignore = true;
+					continue;
+				}
+			}
+			else if (c == static_cast<uint8_t>(ESC)) {
+				rx_escape = true;
+				continue;
+			}
+
+			if (rx_frame_len < sizeof(rx_frame))
+				rx_frame[rx_frame_len++] = static_cast<char>(c);
+			else
+				rx_ignore = true;
 		}
+	}
 
-		if (!send_buff.Empty()) {
-			send = send_buff.Multi_Remove(transform_buff, SLIP_TB_DECD_SIZE);
-			
-			while (send != 0) {
-				send -= uart_file->Write(transform_buff, send);
-			}
+	char send_buff_chunk[64];
+	while (!send_buff.Empty()) {
+		Lock_Buffer();
+		const auto send = send_buff.Multi_Remove(send_buff_chunk, sizeof(send_buff_chunk));
+		Unlock_Buffer();
+
+		uint32_t sent = 0;
+		while (sent < send) {
+			const auto written = uart_file->Write(&send_buff_chunk[sent], send - sent);
+			if (written == 0)
+				return;
+
+			sent += written;
 		}
 	}
 }
@@ -450,8 +466,14 @@ void CSLIP_Driver::Run_Driver() {
 void CSLIP_Driver::On_Register() {
 	// Open UART file - requires free UART0
 	uart_file = fsUART_FS_Driver.Open_File("0", NFile_Open_Mode::Read_Write);
+	if (!uart_file)
+		return;
+
 	TUART_IOCtl_Params settings { NUART_Char_Length::Char_8, NUART_Baud_Rate::BR_115200, NUART_Blocking_State::Non_Blocking };
-	uart_file->IOCtl(NIOCtl_Operation::Set_Params, &settings);
+	if (!uart_file->IOCtl(NIOCtl_Operation::Set_Params, &settings)) {
+		uart_file->Close();
+		uart_file = nullptr;
+	}
 }
 
 IFile* CSLIP_Driver::Open_File(const char* path, NFile_Open_Mode mode) {
