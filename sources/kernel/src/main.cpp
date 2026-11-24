@@ -13,20 +13,8 @@ extern "C" void Timer_Callback() {
 extern "C" unsigned char __init_task_elf[];
 extern "C" unsigned int __init_task_elf_len;
 
-extern "C" unsigned char __sos_task_elf[];
-extern "C" unsigned int __sos_task_elf_len;
-
-extern "C" unsigned char __oled_task_elf[];
-extern "C" unsigned int __oled_task_elf_len;
-
-extern "C" unsigned char __logger_task_elf[];
-extern "C" unsigned int __logger_task_elf_len;
-
-extern "C" unsigned char __counter_task_elf[];
-extern "C" unsigned int __counter_task_elf_len;
-
-extern "C" unsigned char __tilt_task_elf[];
-extern "C" unsigned int __tilt_task_elf_len;
+extern "C" unsigned char __ntp_task_elf[];
+extern "C" unsigned int __ntp_task_elf_len;
 
 extern "C" int _kernel_main(void) {
     // inicializace souboroveho systemu
@@ -35,13 +23,8 @@ extern "C" int _kernel_main(void) {
     // vytvoreni hlavniho systemoveho (idle) procesu
     sProcessMgr.Create_Process(__init_task_elf, __init_task_elf_len, true);
 
-    // vytvoreni vsech tasku
-    // TODO: presunuti do init procesu a nejake inicializacni sekce
-    sProcessMgr.Create_Process(__sos_task_elf, __sos_task_elf_len, false);
-    sProcessMgr.Create_Process(__oled_task_elf, __oled_task_elf_len, false);
-    sProcessMgr.Create_Process(__logger_task_elf, __logger_task_elf_len, false);
-    sProcessMgr.Create_Process(__counter_task_elf, __counter_task_elf_len, false);
-    sProcessMgr.Create_Process(__tilt_task_elf, __tilt_task_elf_len, false);
+    // jediny uzivatelsky task obstarava NTP klienta a vystup na OLED
+    sProcessMgr.Create_Process(__ntp_task_elf, __ntp_task_elf_len, false);
 
     // zatim zakazeme IRQ casovace
     sInterruptCtl.Disable_Basic_IRQ(hal::IRQ_Basic_Source::Timer);
