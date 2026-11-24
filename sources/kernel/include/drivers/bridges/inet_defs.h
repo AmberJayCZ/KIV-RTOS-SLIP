@@ -38,6 +38,9 @@ enum class NTransport_Protocol : uint8_t {
 
 
 
+/* Defines size (in bytes) of raw_addr typecasting field in TIP_Address_Container struct */
+constexpr int MAX_ADDR_LEN = 16;
+
 /* Generic IP address type */
 template <NInternet_Protocol IP>
 struct TIP_Address_Type;
@@ -56,10 +59,10 @@ struct TIP_Address_Type<NInternet_Protocol::V4> {
 using TIPv4_Address = TIP_Address<NInternet_Protocol::V4>;
 
 /* Broadcast IPv4 address constant - use for broadcast or recieving from unknown address */
-constexpr TIPv4_Address IPv4_Address_Any = 0xFFFFFFFF;
+constexpr TIPv4_Address IPv4_Address_Any = 0x00000000;
 
 /* Invalid IPv4 address constant - recieving from this address will drop packet */
-constexpr TIPv4_Address IPv4_Address_None = 0x00000000;
+constexpr TIPv4_Address IPv4_Address_None = 0xFFFFFFFF;
 
 
 
@@ -72,29 +75,36 @@ struct TIP_Header;
 
 #pragma pack(push, 1)
 
+/* IP header pretext */
+struct TIP_Header_Pretext {
+	uint8_t IHL : 4;
+	uint8_t IPVersion : 4;
+};
+
 /* IPv4 header */
 template <>
 struct TIP_Header<NInternet_Protocol::V4> {
+	uint8_t IHL : 4;					/* IP header length in 4B words (so if total length is 20B then IHL value is 5), values between 5 and 15 */
 	uint8_t IPVersion : 4;				/* IP version (4b - NInternet_Protocol) */
-	uint8_t IHL : 4;					/* IP header length in bytes (4b)  */
-	uint8_t DSCP : 6;					/* DSCP mode (6b - NIP_DSCP) */
 	uint8_t ECN : 2;					/* ECN flags (2b - NIP_ECN) */
+	uint8_t DSCP : 6;					/* DSCP mode (6b - NIP_DSCP) */
 	uint16_t Length;					/* Header + data length in bytes (16b) */
 	uint16_t FragmentID;				/* Packet fragment group identification (16b) */
-	uint8_t Flags : 3;					/* Special IP flags (3b - NIP_Flags) */
 	uint16_t FragmentOffset : 13;		/* Position of fragment within packet measured in 8-byte units (16b) */
+	uint16_t Flags : 3;					/* Special IP flags (3b - NIP_Flags) */
 	uint8_t TTL;						/* Time-to-live counter (8b) */
 	uint8_t DataProtocol;				/* Protocol for encapsulated data (8b - NTransport_Protocol) */
 	uint16_t Checksum;					/* Header checksum (16b) */
 	uint32_t SourceAddress;				/* Source IPv4 address (32b - TIPv4_Address) */
 	uint32_t DestinationAddress;		/* Destination IPv4 address (32b - TIPv4_Address) */
-	/* Options prozatim nepodporovane, mozna pozdeji */
 };
 
 #pragma pack(pop)
 
 /* IPv4 header type alias */
 using TIPv4_Header = TIP_Header<NInternet_Protocol::V4>;
+
+constexpr uint8_t Default_TTL = 0x40;
 
 
 
@@ -113,3 +123,11 @@ struct TTP_Header<NTransport_Protocol::UDP> {
 
 /* UDP header type alias */
 using TUDP_Header = TTP_Header<NTransport_Protocol::UDP>;
+
+/* Struct for typecasting IP addresses */
+struct TIP_Address_Container {
+	TNetwork_Port port{};				// Target port (network format)
+	NInternet_Protocol _ip{};			// Version of IP address in byte field
+	bool _nbo{};						// Address is in NBO (Network Byte Order) if set, otherwise it is in HBO
+	uint8_t raw_addr[MAX_ADDR_LEN]{};	// Raw address in bytes (network format) - use reinterpret_cast with ip field to concrete IP address type
+};

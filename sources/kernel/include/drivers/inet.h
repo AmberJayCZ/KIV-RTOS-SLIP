@@ -1,35 +1,57 @@
 #pragma once
 
 #include <drivers/bridges/inet_defs.h>
-#include <drivers/uart.h>
-#include <fs/filesystem.h>
 
-constexpr auto INET_SOCKET_BUFFER_SIZE = 2048; /* 2kB buffer for each socket (4kB - input and output buffers) */
-constexpr auto PORT_RANGE = 0xFFFF; /* Maximum of ports */
+// Provides address container initialized with IP version
+TIP_Address_Container Get_Addr_Container(const NInternet_Protocol ip);
 
-/* Network socket class */
-class TINet_Socket : public IFile {
-	// TODO
-};
+TNetwork_Port HToN_Port(const TNetwork_Port port);
 
-class CINet {
-	private:
-		CUART& uart;
-		TINet_Socket* bindings[PORT_RANGE] { nullptr }; /* Mapping of socket bindings - only simple array as just UDP is supported so we do not need to implement a multikey map yet - ports in network format are used as indices */
-		
+TNetwork_Port NToH_Port(const TNetwork_Port port);
 
-	public:
-		CINet(CUART& uart);
+void HToN_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip);
 
-		// TINet_Socket* Get_Socket(const TNetwork_Port port, const NTransport_Protocol protocol); // Returns pointer to socket (can be null if there is no socket with these identifiers), port is in host format
-};
+void NToH_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip);
 
-TNetwork_Port Host_To_Network(TNetwork_Port port);
+// Parses str according to ip from numbers and dots notation into NBO numeric format, returns prepared container
+TIP_Address_Container AToN(const char* str, const NInternet_Protocol ip);
 
-TNetwork_Port Network_To_Host(TNetwork_Port port);
+// Formats address from NBO numeric format into numbers and dots notation, returns pointer to internal field
+char* NToA(const TIP_Address_Container& addr);
 
-template <NInternet_Protocol IP>
-TIP_Address<IP> Host_To_Network(TIP_Address<IP>);
+// Compares adresses. Returns true when ports and addresses match or when ports match, A is Any and B is not None. If addresses have different protocols, returns false.
+bool Compare_Addresses(const TIP_Address_Container& a, const TIP_Address_Container& b);
 
-template <NInternet_Protocol IP>
-TIP_Address<IP> Network_To_Host(TIP_Address<IP>);
+uint32_t _get_header_length(const NInternet_Protocol ip);
+
+// uint32_t _get_header_length(const TIP_Header_Pretext& p);
+
+uint32_t _get_header_length(const NTransport_Protocol tp);
+
+uint32_t _get_address_length(const NInternet_Protocol ip);
+
+uint32_t _get_data_length(const char* h, const NTransport_Protocol tp);
+
+// TODO: write
+bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp, TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& ihl, uint32_t& total_length);
+
+// TODO: write
+bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length);
+
+// TODO: testing
+uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp);
+
+// TODO: testing
+bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length);
+
+// TODO: testing
+bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length);
+
+// TODO: testing
+uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length);
+
+// TODO: testing
+bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, const uint32_t iph_length, const NTransport_Protocol tp);
