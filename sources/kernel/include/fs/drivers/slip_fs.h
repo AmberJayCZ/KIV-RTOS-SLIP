@@ -44,7 +44,14 @@ class CSLIP_Socket : public CINet_Socket {
 
 		uint32_t Recv(char* buff, const uint32_t num) override;
 
-		// TODO: Test
+		/**
+		 * \brief Receives one UDP payload from the socket queue.
+		 * \param buff Destination buffer.
+		 * \param num Destination buffer capacity.
+		 * \param addr Remote endpoint updated with the datagram source.
+		 * \return Payload length, 0 when empty, or INET_SOCKET_ERROR on invalid mode.
+		 * \remark The driver queues complete IPv4 frames; this method consumes their headers and validates lengths and source addressing.
+		 */
 		uint32_t Recv_From(char* buff, const uint32_t num, TIP_Address_Container& addr) override;
 
 		/* Driver uses this to write into recv_buff */

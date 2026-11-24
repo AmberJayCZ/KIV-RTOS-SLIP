@@ -130,7 +130,14 @@ uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
 	return Recv_From(buff, num, remote_addr);
 }
 
-// TODO: Test
+/**
+ * \brief Receives one IPv4/UDP datagram from the socket input queue.
+ * \param buff Destination buffer for the UDP payload.
+ * \param num Capacity of the destination buffer.
+ * \param addr Remote endpoint; updated with the actual source on success.
+ * \return Number of payload bytes copied, 0 when no datagram is available, or INET_SOCKET_ERROR on invalid mode.
+ * \remark The SLIP driver stores one complete IPv4 frame per queue entry. The headers are consumed here so callers receive only the UDP payload.
+ */
 uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Container& addr) {
 	if (mode == NFile_Open_Mode::Write_Only)
 		return INET_SOCKET_ERROR;
@@ -138,47 +145,70 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	if (recv_buff.Empty())
 		return 0;
 
-	uint32_t read = 0;
-	constexpr auto TMP_B_SIZE = 100;
-	char header[TMP_B_SIZE];
+	char ip_header[sizeof(TIPv4_Header)];
+	if (recv_buff.Multi_Remove(ip_header, sizeof(ip_header)) != sizeof(ip_header))
+		return 0;
+
 	NInternet_Protocol in_ip = NInternet_Protocol::V4;
 	NTransport_Protocol in_tp = NTransport_Protocol::UDP;
+	auto in_src = Get_Addr_Container(in_ip);
+	auto in_dst = Get_Addr_Container(in_ip);
+	uint32_t iph_len = 0;
+	uint32_t ip_total_len = 0;
 
-	recv_buff.Multi_Remove(header, 20); // Expects at least 20 bytes (minimum IPv4 header length)
-	uint32_t iph_len = reinterpret_cast<TIP_Header_Pretext*>(header)->IHL * 4;
-	uint32_t data_len = 0;
-	recv_buff.Multi_Remove(&header[20], iph_len); // Get rest of IP header
+	if (!_parse_ip_header(ip_header, in_ip, in_tp, in_src, in_dst, iph_len, ip_total_len))
+		return 0;
 
-	// Extract IP addresses
-	auto in_src = Get_Addr_Container(ip);
-	auto in_dst = Get_Addr_Container(ip);
-	
-	if (!_parse_ip_header(header, in_ip, in_tp, in_src, in_dst, iph_len, data_len)) return 0;
+	if (in_ip != NInternet_Protocol::V4 || in_tp != NTransport_Protocol::UDP ||
+		iph_len != sizeof(TIPv4_Header) || ip_total_len < iph_len + sizeof(TUDP_Header))
+		return 0;
 
-	auto tph_len = _get_header_length(in_tp);
-	recv_buff.Multi_Remove(&header[iph_len], tph_len);
+	char tp_header[sizeof(TUDP_Header)];
+	if (recv_buff.Multi_Remove(tp_header, sizeof(tp_header)) != sizeof(tp_header))
+		return 0;
 
-	if (!_parse_tp_header(&header[iph_len], in_tp, in_src, in_dst, tph_len, data_len)) return 0;
+	uint32_t tph_len = 0;
+	uint32_t udp_total_len = 0;
+	if (!_parse_tp_header(tp_header, in_tp, in_src, in_dst, tph_len, udp_total_len))
+		return 0;
 
-	const auto msg_len = data_len - tph_len; // Length of actual payload
+	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len ||
+		udp_total_len < tph_len)
+		return 0;
 
-	const auto headers_valid = _verify_header_checksums(header, in_ip, iph_len, in_tp);
-	
+	const auto payload_len = udp_total_len - tph_len;
+	const auto headers_valid = _verify_header_checksums(ip_header, in_ip, iph_len, in_tp);
 	const auto src_match = Compare_Incoming_Source(in_src) && Compare_Addresses(addr, in_src);
-	
-	if (headers_valid && src_match) {
-		addr = in_src; // Copy actual source address into addr
-		return recv_buff.Multi_Remove(buff, num);
-	}
+	char discard_buff[32];
 
-	else { // Discard rest of message
-		while (read != msg_len) {
-			const auto to_remove = msg_len - read;
-			read += recv_buff.Multi_Remove(header, (to_remove > TMP_B_SIZE) ? TMP_B_SIZE : to_remove);
+	if (!headers_valid || !src_match) {
+		for (uint32_t discarded = 0; discarded < payload_len; ) {
+			const auto chunk = (payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
+			const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
+			if (removed == 0)
+				break;
+
+			discarded += removed;
 		}
 
 		return 0;
 	}
+
+	addr = in_src;
+	const auto copy_len = (payload_len < num) ? payload_len : num;
+	if (recv_buff.Multi_Remove(buff, copy_len) != copy_len)
+		return 0;
+
+	for (uint32_t discarded = copy_len; discarded < payload_len; ) {
+		const auto chunk = (payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
+		const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
+		if (removed == 0)
+			break;
+
+		discarded += removed;
+	}
+
+	return copy_len;
 }
 
 /* Driver uses this to write into recv_buff */
