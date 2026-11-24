@@ -202,7 +202,43 @@ bool CSLIP_Socket::Close() {
 	return fsSLIP_Driver.Unregister_Socket(this);
 }
 
-// bool IOCtl(NIOCtl_Operation dir, void* ctlptr) override;
+bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
+	if (dir != NIOCtl_Operation::Set_Params || !ctlptr)
+		return false;
+
+	const auto* config = reinterpret_cast<const TSLIP_Socket_Config*>(ctlptr);
+	if (config->ip != NInternet_Protocol::V4 || config->tp != NTransport_Protocol::UDP)
+		return false;
+
+	if (Configure(config->ip, config->tp) != NINet_Socket_Errors::OK)
+		return false;
+
+	if (config->has_local) {
+		auto local = Get_Addr_Container(config->ip);
+		for (auto i = 0; i < 4; i++)
+			local.raw_addr[i] = config->local_ip[i];
+
+		local.port = HToN_Port(config->local_port);
+		local._nbo = true;
+
+		if (Bind(local) != NINet_Socket_Errors::OK)
+			return false;
+	}
+
+	if (config->has_remote) {
+		auto remote = Get_Addr_Container(config->ip);
+		for (auto i = 0; i < 4; i++)
+			remote.raw_addr[i] = config->remote_ip[i];
+
+		remote.port = HToN_Port(config->remote_port);
+		remote._nbo = true;
+
+		if (Connect(remote) != NINet_Socket_Errors::OK)
+			return false;
+	}
+
+	return true;
+}
 
 // bool Wait(uint32_t count) override;
 
@@ -218,7 +254,8 @@ bool CSLIP_Socket::Close() {
 
 // ========================================= SLIP Driver ======================================
 
-CSLIP_Driver::CSLIP_Driver() {
+CSLIP_Driver::CSLIP_Driver()
+	: sock_count(0), uart_file(nullptr) {
 	// Create mutex
 	driver_mtx = mutex_create("slip_mtx");
 

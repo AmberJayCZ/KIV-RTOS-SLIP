@@ -131,3 +131,21 @@ struct TIP_Address_Container {
 	bool _nbo{};						// Address is in NBO (Network Byte Order) if set, otherwise it is in HBO
 	uint8_t raw_addr[MAX_ADDR_LEN]{};	// Raw address in bytes (network format) - use reinterpret_cast with ip field to concrete IP address type
 };
+
+/**
+ * \brief Configuration of a SLIP IPv4/UDP socket.
+ * \remark Ports are stored in host byte order and are converted by the SLIP driver during IOCtl processing.
+ * \remark The socket is configured only when the corresponding has_* flag is set.
+ */
+struct TSLIP_Socket_Config {
+	NInternet_Protocol ip = NInternet_Protocol::V4;
+	NTransport_Protocol tp = NTransport_Protocol::UDP;
+
+	bool has_local = false;
+	uint8_t local_ip[4] = { 0, 0, 0, 0 };
+	TNetwork_Port local_port = 0;
+
+	bool has_remote = false;
+	uint8_t remote_ip[4] = { 0, 0, 0, 0 };
+	TNetwork_Port remote_port = 0;
+};

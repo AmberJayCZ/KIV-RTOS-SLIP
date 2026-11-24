@@ -507,7 +507,10 @@ bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TI
 
 // ======================= Internet Socket =====================================
 
-CINet_Socket::CINet_Socket(NFile_Open_Mode mode) : IFile(NFile_Type_Major::Network_Socket), mode(mode) {  }
+CINet_Socket::CINet_Socket(NFile_Open_Mode mode)
+	: IFile(NFile_Type_Major::Network_Socket), ip(NInternet_Protocol::V4), tp(NTransport_Protocol::UDP), mode(mode) {
+	flags = 0;
+}
 
 bool CINet_Socket::Compare_Incoming_Source(const TIP_Address_Container& in_src) const {
 	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::CONNECTED))) 
