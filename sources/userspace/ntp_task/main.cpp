@@ -138,12 +138,13 @@ void Format_Utc(const uint32_t unix_seconds, char* date, char* time) {
  * \param display Target display.
  * \param first First line.
  * \param second Second line.
+ * \remark The panel is 128x32 pixels, so the two lines use y=0 and y=12.
  */
 void Show_Status(COLED_Display& display, const char* first, const char* second) {
     display.Clear(false);
     display.Put_String(0, 0, first);
     if (second)
-        display.Put_String(0, 16, second);
+        display.Put_String(0, 12, second);
 
     display.Flip();
 }
@@ -301,8 +302,8 @@ int main(int argc, char** argv) {
 
             display.Clear(false);
             display.Put_String(0, 0, date);
-            display.Put_String(0, 16, time);
-            display.Put_String(0, 32, last_query_ok ? "NTP synced" : "NTP retry");
+            display.Put_String(0, 10, time);
+            display.Put_String(0, 20, last_query_ok ? "NTP synced" : "NTP retry");
             display.Flip();
         }
         else {
