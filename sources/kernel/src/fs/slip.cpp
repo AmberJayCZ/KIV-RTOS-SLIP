@@ -132,8 +132,10 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 		return 0;
 
 	char ip_header[sizeof(TIPv4_Header)];
-	if (recv_buff.Multi_Remove(ip_header, sizeof(ip_header)) != sizeof(ip_header))
+	if (recv_buff.Multi_Remove(ip_header, sizeof(ip_header)) != sizeof(ip_header)) {
+		Discard_Queue(); // Incomplete frame - discard the pending bytes
 		return 0;
+	}
 
 	NInternet_Protocol in_ip = NInternet_Protocol::V4;
 	NTransport_Protocol in_tp = NTransport_Protocol::UDP;
@@ -142,25 +144,35 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	uint32_t iph_len = 0;
 	uint32_t ip_total_len = 0;
 
-	if (!_parse_ip_header(ip_header, in_ip, in_tp, in_src, in_dst, iph_len, ip_total_len))
+	if (!_parse_ip_header(ip_header, in_ip, in_tp, in_src, in_dst, iph_len, ip_total_len)) {
+		Discard_Queue(); // Malformed frame - discard the pending bytes
 		return 0;
+	}
 
 	if (in_ip != NInternet_Protocol::V4 || in_tp != NTransport_Protocol::UDP ||
-		iph_len != sizeof(TIPv4_Header) || ip_total_len < iph_len + sizeof(TUDP_Header))
+		iph_len != sizeof(TIPv4_Header) || ip_total_len < iph_len + sizeof(TUDP_Header)) {
+		Discard_Queue(); // Rejected frame - discard the pending bytes
 		return 0;
+	}
 
 	char tp_header[sizeof(TUDP_Header)];
-	if (recv_buff.Multi_Remove(tp_header, sizeof(tp_header)) != sizeof(tp_header))
+	if (recv_buff.Multi_Remove(tp_header, sizeof(tp_header)) != sizeof(tp_header)) {
+		Discard_Queue(); // Incomplete frame - discard the pending bytes
 		return 0;
+	}
 
 	uint32_t tph_len = 0;
 	uint32_t udp_total_len = 0;
-	if (!_parse_tp_header(tp_header, in_tp, in_src, in_dst, tph_len, udp_total_len))
+	if (!_parse_tp_header(tp_header, in_tp, in_src, in_dst, tph_len, udp_total_len)) {
+		Discard_Queue(); // Malformed frame - discard the pending bytes
 		return 0;
+	}
 
 	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len ||
-		udp_total_len < tph_len)
+		udp_total_len < tph_len) {
+		Discard_Queue(); // Rejected frame - discard the pending bytes
 		return 0;
+	}
 
 	const auto payload_len = udp_total_len - tph_len;
 	const auto headers_valid = _verify_header_checksums(ip_header, in_ip, iph_len, in_tp);
@@ -203,6 +215,19 @@ uint32_t CSLIP_Socket::Buffer_Write(const char* buff, const uint32_t num) {
 		return 0; /* No data written if it would not fit */
 
 	return recv_buff.Multi_Put(buff, num);
+}
+
+void CSLIP_Socket::Discard_Queue() {
+	char discard_buff[32];
+	uint32_t discarded = 0;
+
+	while (true) {
+		const auto removed = recv_buff.Multi_Remove(discard_buff, sizeof(discard_buff));
+		if (removed == 0)
+			break;
+
+		discarded += removed;
+	}
 }
 
 

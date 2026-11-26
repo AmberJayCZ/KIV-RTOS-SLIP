@@ -48,6 +48,12 @@ class CSLIP_Socket : public CINet_Socket {
 		/* Driver uses this to write into recv_buff */
 		uint32_t Buffer_Write(const char* buff, const uint32_t num);
 
+		/**
+		 * \brief Discards all bytes pending in the socket receive queue.
+		 * \remark Called when a received frame is rejected, so the next receive starts on a frame boundary.
+		 */
+		void Discard_Queue();
+
 
 
 		// IFile implementation - all methods for future reference
