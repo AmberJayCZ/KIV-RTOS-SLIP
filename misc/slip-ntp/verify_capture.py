@@ -176,7 +176,8 @@ def main() -> int:
 
     for packet in packets:
         if not packet.ip_checksum_ok:
-            print(f"warning: packet {packet.index} has an invalid IPv4 checksum")
+            print(f"FAIL: packet #{packet.index} has an invalid IPv4 checksum")
+            return 1
 
         if packet.src_ip == args.pi and packet.dst_ip == args.host and packet.is_request:
             requests.append(packet)
@@ -214,7 +215,11 @@ def main() -> int:
             continue
 
         for request in requests:
-            if request.transmit == response.origin:
+            if (
+                request.transmit == response.origin
+                and response.transmit >= request.transmit
+                and response.timestamp > request.timestamp
+            ):
                 print(
                     f"PASS: response #{response.index} matched request #{request.index}; "
                     f"origin timestamp echoed correctly"

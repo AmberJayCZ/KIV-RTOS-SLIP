@@ -61,8 +61,9 @@ trap 'exit 130' INT TERM
 mkdir -p "$RUN_DIR"
 rm -f "$CAPTURE" "$RUN_DIR/responder.log" "$RUN_DIR/tcpdump.log" "$RUN_DIR/verify.log"
 
-"$SCRIPT_DIR/host_setup.sh" "$TTY_DEV" "$HOST_IP/24"
-SLIP_READY=1
+if "$SCRIPT_DIR/host_setup.sh" "$TTY_DEV" "$HOST_IP/24"; then
+    SLIP_READY=1
+fi
 
 python3 "$SCRIPT_DIR/ntp_responder.py" --bind "$HOST_IP" >"$RUN_DIR/responder.log" 2>&1 &
 RESPONDER_PID=$!
@@ -105,12 +106,13 @@ stop_process "$TCPDUMP_PID"
 TCPDUMP_PID=""
 
 python3 "$SCRIPT_DIR/verify_capture.py" "$CAPTURE" --pi "$PI_IP" --host "$HOST_IP" \
-    >"$RUN_DIR/verify.log" 2>&1 || true
+    >"$RUN_DIR/verify.log" 2>&1
+FINAL_STATUS=$?
 
 cat "$RUN_DIR/verify.log"
 
 echo
-if [[ "$PASSED" -eq 1 ]]; then
+if [[ "$FINAL_STATUS" -eq 0 ]]; then
     echo "PASS: host received a valid NTP response over SLIP."
     echo "Capture: $CAPTURE"
     echo "Responder log: $RUN_DIR/responder.log"
