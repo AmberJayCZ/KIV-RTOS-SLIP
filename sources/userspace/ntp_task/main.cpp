@@ -20,13 +20,17 @@ constexpr uint32_t NTP_EPOCH_OFFSET = 2208988800u; // Seconds between 1900-01-01
 constexpr uint8_t NTP_CLIENT_IP[4] = { 192, 168, 0, 2 };
 constexpr uint8_t NTP_SERVER_IP[4] = { 192, 168, 0, 1 };
 
-// The system timer runs at 1 MHz and is configured with a load value of 0x80 (128 us per tick).
-constexpr uint32_t TICKS_PER_SECOND = 7813;
-constexpr uint32_t SYNC_INTERVAL_TICKS = 60 * TICKS_PER_SECOND;
-constexpr uint32_t RETRY_INTERVAL_TICKS = 2 * TICKS_PER_SECOND;
-constexpr uint32_t REPLY_TIMEOUT_TICKS = 2 * TICKS_PER_SECOND;
-constexpr uint32_t POLL_SLEEP_TICKS = 8;
-constexpr uint32_t DISPLAY_SLEEP_TICKS = TICKS_PER_SECOND;
+// The system timer runs at 1 MHz and is configured with a load value of 0x80 (128 us per tick), so there are 7812.5 ticks per second.
+constexpr uint32_t TICKS_PER_SECOND_NUMERATOR = 15625; // Ticks per second scaled by two (7812.5)
+constexpr uint32_t SECONDS_PER_SYNC = 60;
+constexpr uint32_t SECONDS_BETWEEN_RETRIES = 2;
+constexpr uint32_t SECONDS_FOR_DISPLAY_REFRESH = 1;
+
+constexpr uint32_t SYNC_INTERVAL_TICKS = (SECONDS_PER_SYNC * TICKS_PER_SECOND_NUMERATOR) / 2; // 60 s in ticks
+constexpr uint32_t RETRY_INTERVAL_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
+constexpr uint32_t REPLY_TIMEOUT_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
+constexpr uint32_t POLL_SLEEP_TICKS = 8; // About 10 ms in ticks
+constexpr uint32_t DISPLAY_SLEEP_TICKS = (SECONDS_FOR_DISPLAY_REFRESH * TICKS_PER_SECOND_NUMERATOR) / 2; // About 1 s in ticks
 
 constexpr uint8_t NTP_MODE_CLIENT = 3;
 constexpr uint8_t NTP_MODE_SERVER = 4;
@@ -294,7 +298,7 @@ int main(int argc, char** argv) {
         }
 
         if (synchronized) {
-            const uint32_t elapsed = (get_tick_count() - tick_at_sync) / TICKS_PER_SECOND;
+            const uint32_t elapsed = ((get_tick_count() - tick_at_sync) * 2) / TICKS_PER_SECOND_NUMERATOR; // Seconds since the last successful sync
             char date[11];
             char time[13];
 
