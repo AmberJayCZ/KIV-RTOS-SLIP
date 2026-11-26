@@ -11,19 +11,14 @@ char _addr_tb[_TB_SIZE];
  * \brief Swaps the byte order of a 16-bit value.
  * \param val Value in host or network byte order.
  * \return Value with swapped bytes.
- * \remark The previous implementation masked both shifted halves with 0xFF00, which discarded the low byte and corrupted every port and UDP length.
+ * \remark The swap must exchange the two bytes of the value, i.e. mask the low byte before shifting it into the high position.
  */
 uint16_t _rbo16(const uint16_t val) {
-	return (((val << 8) & 0xFF00) | ((val >> 8) & 0x00FF));
+	return static_cast<uint16_t>(((val & 0x00FF) << 8) | ((val >> 8) & 0x00FF));
 }
 
 uint32_t _rbo32(const uint32_t val) {
-	return (
-		((val << 24) & 0xFF000000) | 
-		((val <<  8) & 0x00FF0000) |
-		((val >>  8) & 0x0000FF00) |
-		((val >> 24) & 0x000000FF)
-	);
+	return ((val & 0x000000FF) << 24) | ((val & 0x0000FF00) << 8) | ((val & 0x00FF0000) >> 8) | ((val & 0xFF000000) >> 24);
 }
 
 void _rbo_buffer(uint8_t* data, const uint32_t size) {
