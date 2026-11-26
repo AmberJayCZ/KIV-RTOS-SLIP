@@ -36,6 +36,11 @@ constexpr uint8_t NTP_MODE_CLIENT = 3;
 constexpr uint8_t NTP_MODE_SERVER = 4;
 constexpr uint8_t NTP_VERSION = 4;
 
+// OLED layout rows: the panel is 128x32 pixels with 6x8 character cells.
+constexpr int OLED_DATE_LINE = 0;
+constexpr int OLED_TIME_LINE = 10;
+constexpr int OLED_STATUS_LINE = 20;
+
 /**
  * \brief Stores a 32-bit value in network byte order.
  * \param target Destination with at least four bytes.
@@ -142,13 +147,13 @@ void Format_Utc(const uint32_t unix_seconds, char* date, char* time) {
  * \param display Target display.
  * \param first First line.
  * \param second Second line.
- * \remark The panel is 128x32 pixels, so the two lines use y=0 and y=12.
+ * \remark The panel is 128x32 pixels, so the two lines use the date and the status rows.
  */
 void Show_Status(COLED_Display& display, const char* first, const char* second) {
     display.Clear(false);
-    display.Put_String(0, 0, first);
+    display.Put_String(0, OLED_DATE_LINE, first);
     if (second)
-        display.Put_String(0, 12, second);
+        display.Put_String(0, OLED_STATUS_LINE, second);
 
     display.Flip();
 }
@@ -305,9 +310,9 @@ int main(int argc, char** argv) {
             Format_Utc(unix_at_sync + elapsed, date, time);
 
             display.Clear(false);
-            display.Put_String(0, 0, date);
-            display.Put_String(0, 10, time);
-            display.Put_String(0, 20, last_query_ok ? "NTP synced" : "NTP retry");
+            display.Put_String(0, OLED_DATE_LINE, date);
+            display.Put_String(0, OLED_TIME_LINE, time);
+            display.Put_String(0, OLED_STATUS_LINE, last_query_ok ? "NTP synced" : "NTP retry");
             display.Flip();
         }
         else {
