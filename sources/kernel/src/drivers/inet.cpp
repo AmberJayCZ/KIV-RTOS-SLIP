@@ -355,10 +355,10 @@ bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const 
 			auto header_arr = reinterpret_cast<uint16_t*>(header);
 
 			for (auto i = 0; i < size / 2; i++) { /* IP checksum is calculated using 16b words */
-				sum = _calculate_1s_complement_sum(sum, header_arr[i]);
+				sum = _calculate_1s_complement_sum(sum, _rbo16(header_arr[i]));
 			}
 
-			header->Checksum = ~(sum & 0xFFFF);
+			header->Checksum = static_cast<uint16_t>(~sum & 0xFFFF);
 			break;
 		}
 		
@@ -369,7 +369,36 @@ bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const 
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
 			auto tp_header = reinterpret_cast<TUDP_Header*>(&buff[offset]);
-			tp_header->Checksum = 0; /* UDP checksum 0 means "not computed" and is legal for IPv4 */
+			uint16_t sum = 0;
+			uint8_t tmp[2] = { 0, 0 }; /* 8b zeroes, 8b protocol, 16b datagram length */
+			tmp[1] = static_cast<uint8_t>(tp);
+			sum = _calculate_1s_complement_sum(sum, _rbo16(*reinterpret_cast<uint16_t*>(tmp)));
+			sum = _calculate_1s_complement_sum(sum, _rbo16(HToN_Port(static_cast<uint16_t>(_get_header_length(tp) + message_length))));
+			const auto addr_len_16 = _get_address_length(ip) / 2;
+
+			auto a = reinterpret_cast<const uint16_t*>(source.raw_addr);
+			auto b = reinterpret_cast<const uint16_t*>(destination.raw_addr);
+
+			for (auto i = 0; i < addr_len_16; i++) {
+				sum = _calculate_1s_complement_sum(sum, _rbo16(a[i]));
+				sum = _calculate_1s_complement_sum(sum, _rbo16(b[i]));
+			}
+
+			// The UDP checksum covers the pseudo header, the UDP header and the payload
+			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->Checksum));
+			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->SourcePort));
+			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->DestinationPort));
+			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->Length));
+			for (uint32_t i = 0; i < message_length; i += 2) {
+				sum = _calculate_1s_complement_sum(sum, _rbo16(*reinterpret_cast<const uint16_t*>(&buff[offset + sizeof(TUDP_Header) + i])));
+			}
+
+			tp_header->Checksum = static_cast<uint16_t>(~sum & 0xFFFF);
+
+			// If calculated checksum is 0, it may be interpreted as no checksum, so set all 1s instead
+			if (tp_header->Checksum == 0)
+				tp_header->Checksum = 0xFFFF;
+
 			return true;
 		}
 		
@@ -400,7 +429,7 @@ uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport
  * \param iph_length IPv4 header length in bytes.
  * \param tp Transport protocol carried by the packet.
  * \return True when the IPv4 header is valid and the transport protocol is supported.
- * \remark UDP checksum verification is intentionally omitted because the minimal stack transmits checksum 0.
+ * \remark UDP checksum verification is intentionally omitted to keep the minimal stack independent of the transported payload.
  */
 bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, const uint32_t iph_length, const NTransport_Protocol tp) {
 	switch (ip) {
@@ -410,7 +439,7 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 			auto header_arr = reinterpret_cast<const uint16_t*>(header);
 
 			for (auto i = 0; i < iph_length / 2; i++) { // IP checksum is calculated using 16b words 
-				sum = _calculate_1s_complement_sum(sum, header_arr[i]);
+				sum = _calculate_1s_complement_sum(sum, _rbo16(header_arr[i]));
 			}
 
 			if (sum != 0xFFFF) // Sum should be all 1s
@@ -425,7 +454,7 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
-			/* The minimal stack sends UDP checksum 0, so the peer's checksum cannot be validated without the payload. */
+			// The UDP checksum is not verified, because the minimal stack validates only the IPv4 header checksum
 			return true;
 		}
 		
