@@ -9,9 +9,11 @@
 #include <memory/pt_alloc.h>
 
 #include <fs/filesystem.h>
+#include <fs/drivers/slip_fs.h>
 
 #include <drivers/uart.h>
 #include <drivers/timer.h>
+#include <drivers/oled_ssd1306.h>
 
 // "importovane" funkce z asm
 extern "C" {
@@ -299,6 +301,32 @@ void CProcess_Manager::Handle_Process_SWI(NSWI_Process_Service svc_idx, uint32_t
             mCurrent_Task_Node->task->state = NTask_State::Zombie;
             mCurrent_Task_Node->task->exit_code = r0;
             Close_All_Files(mCurrent_Task_Node->task);
+
+            // The abort handlers terminate with exit code 64. Render the last SLIP
+            // transmit stage as a row of bars: each bar is one completed stage.
+            // A single bar at the far right means the crash was before Send_To().
+            if (r0 == 64 && sDisplay_SSD1306.Open(128, 32)) {
+                sDisplay_SSD1306.Clear(false);
+
+                uint32_t stages = gSlipTxStage;
+                if (stages == 0) {
+                    for (uint32_t x = 112; x < 120; x++) {
+                        for (uint32_t y = 0; y < 8; y++)
+                            sDisplay_SSD1306.Set_Pixel(x, y, true);
+                    }
+                } else {
+                    if (stages > 11)
+                        stages = 11;
+                    for (uint32_t bar = 0; bar < stages; bar++) {
+                        for (uint32_t x = bar * 10; x < bar * 10 + 8; x++) {
+                            for (uint32_t y = 0; y < 8; y++)
+                                sDisplay_SSD1306.Set_Pixel(x, y, true);
+                        }
+                    }
+                }
+                sDisplay_SSD1306.Flip();
+            }
+
             Schedule();
             break;
         case NSWI_Process_Service::Yield:
