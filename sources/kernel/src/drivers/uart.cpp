@@ -8,8 +8,14 @@
 
 CUART sUART0(sAUX);
 
+// Diagnostics for the TX wait in CUART::Write(char).
+volatile uint32_t gUartMaxTxPolls = 0;
+volatile uint32_t gUartLastLsr = 0;
+
 CUART::CUART(CAUX& aux)
-    : mAUX(aux), mOpened(false) {
+    : mAUX(aux), mOpened(false), mBaud_Rate(NUART_Baud_Rate::BR_9600),
+      mBlocking_State(NUART_Blocking_State::Blocking),
+      mRx_Head(0), mRx_Tail(0), mWaiting_File(nullptr) {
     spinlock_init(&mOpenLock);
     spinlock_init(&mRx_Lock);
 }
@@ -138,10 +144,20 @@ void CUART::Write(char c) {
         return;
     }
 
-    // dokud ma status registr priznak "vystupni fronta plna", nelze prenaset dalsi bit
+    // Wait for the transmit holding register to drain, but never spin forever.
+    // If the MiniUART is not clocked or nothing is listening, the NTP task would
+    // hang inside write() and the OLED would stay frozen on "querying NTP".
+    volatile uint32_t attempts = 0;
+    constexpr uint32_t Max_Attempts = 2000000;
     while (!(mAUX.Get_Register(hal::AUX_Reg::MU_LSR) & (1 << 5))) {
-        // aktivni cekani
+        if (++attempts >= Max_Attempts) {
+            gUartMaxTxPolls = Max_Attempts;
+            gUartLastLsr = mAUX.Get_Register(hal::AUX_Reg::MU_LSR);
+            return; // drop the byte instead of hanging the caller
+        }
     }
+    gUartMaxTxPolls = attempts;
+    gUartLastLsr = mAUX.Get_Register(hal::AUX_Reg::MU_LSR);
 
     mAUX.Set_Register(hal::AUX_Reg::MU_IO, c);
 }
