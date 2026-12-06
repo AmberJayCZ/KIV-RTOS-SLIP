@@ -6,7 +6,7 @@
 class CAUX {
     private:
         // bazova adresa AUX registru
-        unsigned int* const mAUX_Reg;
+        volatile unsigned int* const mAUX_Reg;
 
     public:
         CAUX(unsigned int aux_base);

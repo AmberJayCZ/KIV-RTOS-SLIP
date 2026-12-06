@@ -3,7 +3,7 @@
 CAUX sAUX(hal::AUX_Base);
 
 CAUX::CAUX(unsigned int aux_base)
-    : mAUX_Reg(reinterpret_cast<unsigned int*>(aux_base)) {
+    : mAUX_Reg(reinterpret_cast<volatile unsigned int*>(aux_base)) {
     //
 }
 

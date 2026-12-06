@@ -25,7 +25,7 @@ struct TTimer_Ctl_Flags {
 #pragma pack(pop)
 
 CTimer::CTimer(unsigned long timer_reg_base)
-    : mTimer_Regs(reinterpret_cast<unsigned int*>(timer_reg_base)), mCallback(nullptr), mTick_Count(0) {
+    : mTimer_Regs(reinterpret_cast<volatile unsigned int*>(timer_reg_base)), mCallback(nullptr), mTick_Count(0) {
     //
 }
 

@@ -8,7 +8,7 @@
 CGPIO_Handler sGPIO(hal::GPIO_Base);
 
 CGPIO_Handler::CGPIO_Handler(unsigned int gpio_base_addr)
-    : mGPIO(reinterpret_cast<unsigned int*>(gpio_base_addr)), mWaiting_Files(nullptr) {
+    : mGPIO(reinterpret_cast<volatile unsigned int*>(gpio_base_addr)), mWaiting_Files(nullptr) {
     bzero(&mPin_Reservations_Read, sizeof(mPin_Reservations_Read));
     bzero(&mPin_Reservations_Write, sizeof(mPin_Reservations_Write));
 

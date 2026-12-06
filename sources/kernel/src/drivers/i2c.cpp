@@ -16,9 +16,15 @@ volatile uint32_t& CI2C::Reg(hal::BSC_Reg reg) {
 void CI2C::Wait_Ready() {
     volatile uint32_t& s = Reg(hal::BSC_Reg::Status);
 
-    // pockame, dokud nebude ve status registru zapnuty ready bit
-    while(!(s & (1 << 1))) {
-        // aktivni cekani - zde to nevadi (jsme v kernelu a zaroven cekaci doba je urcite nejvyse nekolik desitek mikrosekund)
+    // Bound the wait: the OLED is refreshed from a userspace task, so if the
+    // panel stops answering on I2C an unbounded spin here would clear the screen
+    // mid-refresh and never draw the new text (the panel would go dark).
+    volatile uint32_t attempts = 0;
+    constexpr uint32_t Max_Attempts = 10000000; // tens of ms at 1 GHz
+    while (!(s & (1 << 1))) {
+        if (++attempts >= Max_Attempts) {
+            return;
+        }
     }
 }
 
