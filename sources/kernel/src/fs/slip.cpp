@@ -1,10 +1,95 @@
 #include <fs/drivers/slip_fs.h>
 #include <fs/drivers/uart_fs.h>
+#include <drivers/oled_ssd1306.h>
 
 constexpr char END = 192;
 constexpr char ESC = 219;
 constexpr char ESC_END = 220;
 constexpr char ESC_ESC = 221;
+
+volatile uint32_t gSlipTxStage = 0;
+volatile uint32_t gUartDiagCntl = 0;
+volatile uint32_t gUartDiagLsr = 0;
+volatile uint32_t gUartDiagBaud = 0;
+
+// Tiny 3x5 hex font for on-screen register diagnostics.
+static const uint8_t Hex_Font[16][5] = {
+	{ 0b111, 0b101, 0b101, 0b101, 0b111 }, // 0
+	{ 0b010, 0b110, 0b010, 0b010, 0b111 }, // 1
+	{ 0b111, 0b001, 0b111, 0b100, 0b111 }, // 2
+	{ 0b111, 0b001, 0b111, 0b001, 0b111 }, // 3
+	{ 0b101, 0b101, 0b111, 0b001, 0b001 }, // 4
+	{ 0b111, 0b100, 0b111, 0b001, 0b111 }, // 5
+	{ 0b111, 0b100, 0b111, 0b101, 0b111 }, // 6
+	{ 0b111, 0b001, 0b001, 0b001, 0b001 }, // 7
+	{ 0b111, 0b101, 0b111, 0b101, 0b111 }, // 8
+	{ 0b111, 0b101, 0b111, 0b001, 0b111 }, // 9
+	{ 0b111, 0b101, 0b111, 0b101, 0b101 }, // A
+	{ 0b110, 0b101, 0b110, 0b101, 0b110 }, // B
+	{ 0b111, 0b100, 0b100, 0b100, 0b111 }, // C
+	{ 0b110, 0b101, 0b101, 0b101, 0b110 }, // D
+	{ 0b111, 0b100, 0b110, 0b100, 0b111 }, // E
+	{ 0b111, 0b100, 0b110, 0b100, 0b100 }, // F
+};
+
+static void Draw_Hex(uint32_t row, uint32_t value, uint32_t digits) {
+	for (uint32_t d = 0; d < digits; d++) {
+		const uint32_t nibble = (value >> ((digits - 1 - d) * 4)) & 0xF;
+		const uint32_t x0 = d * 4;
+		for (uint32_t r = 0; r < 5; r++) {
+			for (uint32_t c = 0; c < 3; c++) {
+				if (Hex_Font[nibble][r] & (1 << (2 - c)))
+					sDisplay_SSD1306.Set_Pixel(x0 + c, row * 8 + r, true);
+			}
+		}
+	}
+}
+
+// Draw the current transmit stage as a row of bars plus the raw MiniUART
+// register snapshot (CNTL, LSR, BAUD) so a live hang is fully diagnosable.
+void Draw_Slip_Tx_Stage() {
+#ifdef SLIP_TX_STAGE_DEBUG
+	if (!sDisplay_SSD1306.Is_Opened())
+		return;
+
+	// Only draw the bar row in the kernel; the userspace task redraws the text
+	// lines. A full Clear()+Flip() here costs ~50 I2C transactions and would
+	// stall the UART pump long enough to lose the host's reply.
+	for (uint32_t x = 0; x < 120; x++) {
+		for (uint32_t y = 0; y < 8; y++)
+			sDisplay_SSD1306.Set_Pixel(x, y, false);
+	}
+	uint32_t stages = gSlipTxStage;
+	if (stages > 11)
+		stages = 11;
+	for (uint32_t bar = 0; bar < stages; bar++) {
+		for (uint32_t x = bar * 10; x < bar * 10 + 8; x++) {
+			for (uint32_t y = 0; y < 8; y++)
+				sDisplay_SSD1306.Set_Pixel(x, y, true);
+		}
+	}
+	// Cap the worst TX poll count to 15 so it fits one row of bars.
+	uint32_t poll_bars = gUartMaxTxPolls / 100000;
+	if (poll_bars > 15)
+		poll_bars = 15;
+	// If TX timed out, encode LSR's low nibble in a third row.
+	if (gUartMaxTxPolls >= 2000000) {
+		for (uint32_t b = 0; b < (gUartLastLsr & 0xF); b++) {
+			for (uint32_t x = b * 8; x < b * 8 + 6; x++) {
+				for (uint32_t y = 16; y < 24; y++)
+					sDisplay_SSD1306.Set_Pixel(x, y, true);
+			}
+		}
+	}
+	for (uint32_t b = 0; b < poll_bars; b++) {
+		for (uint32_t x = b * 8; x < b * 8 + 6; x++) {
+			for (uint32_t y = 8; y < 16; y++)
+				sDisplay_SSD1306.Set_Pixel(x, y, true);
+		}
+	}
+	sDisplay_SSD1306.Flip();
+#endif // SLIP_TX_STAGE_DEBUG
+}
 
 // ===================== SLIP functions =============================
 
@@ -74,36 +159,56 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	if (mode == NFile_Open_Mode::Read_Only)
 		return INET_SOCKET_ERROR;
 
-	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, num);
-	if (header_len == 0)
+	gSlipTxStage = 1;
+	Draw_Slip_Tx_Stage();
+	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, buff, num);
+	if (header_len == 0 || header_len >= SLIP_TB_SIZE)
 		return INET_SOCKET_ERROR;
 
 	uint32_t endpos = 0;
 	bool finished = false;
 
+	gSlipTxStage = 5;
+	Draw_Slip_Tx_Stage();
 	const auto header_enc = SLIP_Encode(send_transform_buff, header_len, &send_transform_buff[header_len], SLIP_TB_SIZE - header_len, endpos, finished);
+	if (header_enc == 0)
+		return INET_SOCKET_ERROR;
 	// We assume that headers and their encoded copies can fit into a 1KiB buffer
 
+	gSlipTxStage = 6;
+	Draw_Slip_Tx_Stage();
 	auto msg_enc = SLIP_Encode(buff, num, &send_transform_buff[header_len + header_enc - 1], SLIP_TB_SIZE - (header_len + header_enc - 1), endpos, finished);
 	// -1 because transform_buff[header_len + header_enc] is END tag from header encoding, which we overwrite
 	uint32_t str_idx = endpos;
 
 	// Get exclusive access to output queue
+	gSlipTxStage = 7;
+	Draw_Slip_Tx_Stage();
 	fsSLIP_Driver.Lock_Buffer();
 
+	gSlipTxStage = 8;
+	Draw_Slip_Tx_Stage();
 	fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], msg_enc + header_enc - 1);
 	// -1 because header_enc includes the END tag we overwrote
 
-	// If encoding was not completed, we encode and send the rest of the message
-	while (!finished) {
+	// If encoding was not completed, we encode and send the rest of the message.
+	// Bound the retries so a stuck encoder cannot hard-hang the task.
+	uint32_t encode_guard = 0;
+	while (!finished && encode_guard++ < 16) {
 		msg_enc = SLIP_Encode(&buff[str_idx], num - str_idx, send_transform_buff, SLIP_TB_SIZE, endpos, finished);
 		str_idx += endpos;
 		fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc);
 	}
 
 	// Release access to buffer
+	gSlipTxStage = 9;
+	Draw_Slip_Tx_Stage();
 	fsSLIP_Driver.Unlock_Buffer();
+	gSlipTxStage = 10;
+	Draw_Slip_Tx_Stage();
 	fsSLIP_Driver.Run_Driver_Step();
+	gSlipTxStage = 11;
+	Draw_Slip_Tx_Stage();
 	return num;
 }
 
@@ -297,8 +402,8 @@ bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
 
 CSLIP_Driver::CSLIP_Driver()
 	: sock_count(0), uart_file(nullptr), rx_frame_len(0), rx_escape(false), rx_ignore(false) {
-	// Create mutex
-	driver_mtx = mutex_create("slip_mtx");
+	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
+	spinlock_init(&driver_mtx);
 
 	// Initialize bounding array
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
@@ -307,16 +412,14 @@ CSLIP_Driver::CSLIP_Driver()
 }
 
 CSLIP_Driver::~CSLIP_Driver() {
-	mutex_destroy(driver_mtx);
+	//
 }
 
 bool CSLIP_Driver::Register_Socket(CSLIP_Socket* socket) {
 	if (sock_count == SLIP_MAX_BOUND_SOCKETS) /* Socket field is full */
 		return false;
 
-	while (!mutex_lock(driver_mtx)) {
-		; /* Active wait until mutex acquired */
-	}
+	spinlock_lock(&driver_mtx);
 
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		if (!bound[i]) {
@@ -326,25 +429,23 @@ bool CSLIP_Driver::Register_Socket(CSLIP_Socket* socket) {
 	}
 
 	sock_count++;
-	mutex_unlock(driver_mtx);
+	spinlock_unlock(&driver_mtx);
 	return true;
 }
 
 bool CSLIP_Driver::Unregister_Socket(CSLIP_Socket* socket_addr) {
-	while (!mutex_lock(driver_mtx)) {
-		; /* Active wait until mutex acquired */
-	}
+	spinlock_lock(&driver_mtx);
 
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		if (bound[i] == socket_addr) {
 			bound[i] = nullptr;
 			sock_count--;
-			mutex_unlock(driver_mtx);
+			spinlock_unlock(&driver_mtx);
 			return true;
 		}
 	}
 
-	mutex_unlock(driver_mtx);
+	spinlock_unlock(&driver_mtx);
 	return false;
 }
 
@@ -358,24 +459,23 @@ CSLIP_Socket* CSLIP_Driver::Get_Socket(const TIP_Address_Container& address, con
 }
 
 void CSLIP_Driver::Lock_Buffer() {
-	while (!mutex_lock(driver_mtx)) {
-		; /* Active wait until mutex acquired */
-	}
+	spinlock_lock(&driver_mtx);
 }
 
 uint32_t CSLIP_Driver::Send_Message(const char* msg, const uint32_t size) {
+	// Put bytes one by one. Multi_Put() has a partial-count branch that can
+	// spin when Count()/Empty() disagree, which dropped most frames.
 	uint32_t sent = 0;
-
-	// Write complete message into buffer in parts if need be
-	while (sent != size) {
-		sent += send_buff.Multi_Put(&msg[sent], size - sent);
+	for (; sent < size; sent++) {
+		if (!send_buff.Put(msg[sent]))
+			break;
 	}
 
 	return sent;
 }
 
 void CSLIP_Driver::Unlock_Buffer() {
-	mutex_unlock(driver_mtx);
+	spinlock_unlock(&driver_mtx);
 }
 
 /**
@@ -430,6 +530,9 @@ void CSLIP_Driver::Run_Driver_Step() {
 	char uart_buff[64];
 	uint32_t read = 0;
 
+	gSlipTxStage = 10;
+	Draw_Slip_Tx_Stage();
+
 	while ((read = uart_file->Read(uart_buff, sizeof(uart_buff))) > 0) {
 		for (uint32_t i = 0; i < read; i++) {
 			uint8_t c = static_cast<uint8_t>(uart_buff[i]);
@@ -471,21 +574,21 @@ void CSLIP_Driver::Run_Driver_Step() {
 		}
 	}
 
-	char send_buff_chunk[64];
-	while (!send_buff.Empty()) {
-		Lock_Buffer();
-		const auto send = send_buff.Multi_Remove(send_buff_chunk, sizeof(send_buff_chunk));
-		Unlock_Buffer();
+	// RX drained. Now the TX pump - split so a stall here is distinguishable.
+	gSlipTxStage = 11;
+	Draw_Slip_Tx_Stage();
 
-		uint32_t sent = 0;
-		while (sent < send) {
-			const auto written = uart_file->Write(&send_buff_chunk[sent], send - sent);
-			if (written == 0)
-				return;
-
-			sent += written;
-		}
+	// Drain the queue one byte at a time. Multi_Remove() can spin in its
+	// partial-count branch when Count()/Empty() disagree under concurrent
+	// access, which is what stalled the TX pump for ~100 s.
+	char byte = 0;
+	uint32_t send_guard = 0;
+	while (send_buff.Remove(&byte) && send_guard++ < SLIP_DR_OUT_BUFF_SIZE) {
+		sUART0.Write(byte);
 	}
+
+	gSlipTxStage = 12;
+	Draw_Slip_Tx_Stage();
 }
 
 void CSLIP_Driver::On_Register() {
@@ -498,7 +601,18 @@ void CSLIP_Driver::On_Register() {
 	if (!uart_file->IOCtl(NIOCtl_Operation::Set_Params, &settings)) {
 		uart_file->Close();
 		uart_file = nullptr;
+		return;
 	}
+
+	// Diagnostic: publish raw MiniUART registers as bars so a wrong AUX clock,
+	// register base or baud divisor is visible on the OLED. Each nibble lights
+	// that many pixels in one of three rows. CNTL should be 3, LSR bit 5 set,
+	// BAUD should be 269 (0x10D) for 115200 from a 250 MHz core clock.
+	gUartDiagCntl = sAUX.Get_Register(hal::AUX_Reg::MU_CNTL);
+	gUartDiagLsr = sAUX.Get_Register(hal::AUX_Reg::MU_LSR);
+	gUartDiagBaud = sAUX.Get_Register(hal::AUX_Reg::MU_BAUD);
+
+	Draw_Slip_Tx_Stage();
 }
 
 IFile* CSLIP_Driver::Open_File(const char* path, NFile_Open_Mode mode) {

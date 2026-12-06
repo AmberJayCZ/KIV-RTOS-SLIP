@@ -41,6 +41,15 @@ bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTranspo
  */
 bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length);
 
+// The IPv4 header checksum is mandatory - Linux drops packets with a bad one,
+// so it is always calculated. The UDP checksum is optional in IPv4 and stays
+// zero unless SLIP_UDP_CHECKSUMS is defined.
+#ifdef SLIP_UDP_CHECKSUMS
+#define SLIP_UDP_CHECKSUMS_ENABLED 1
+#else
+#define SLIP_UDP_CHECKSUMS_ENABLED 0
+#endif
+
 // TODO: testing
 uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp);
 
@@ -53,11 +62,11 @@ bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Pro
  * \remark UDP checksum 0 is legal for IPv4 and keeps the minimal stack independent of payload length during header creation.
  */
 bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
-	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length);
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const char* message, const uint32_t message_length);
 
 // TODO: testing
 uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
-	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length);
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const char* message, const uint32_t message_length);
 
 /**
  * \brief Verifies the IPv4 header checksum.

@@ -3,7 +3,7 @@
 #include <drivers/bridges/inet_defs.h>
 #include <drivers/inet.h>
 #include <fs/filesystem.h>
-#include <stdmutex.h>
+#include <process/spinlock.h>
 
 constexpr uint32_t INET_SOCKET_ERROR = 0xFFFFFFFF; // IFile calls on a TINet_Socket that return this value were erroneous
 constexpr uint32_t INET_MAX_REGISTERED_SOCKETS = 10; // Limit of sockets that can be registered in sINet_Socket_Provider
@@ -119,7 +119,7 @@ class CINet_Socket_Provider {
 	private:
 		CINet_Socket* bound[INET_MAX_REGISTERED_SOCKETS];
 		uint32_t sock_count;
-		mutex_t provider_mtx;
+		spinlock_t provider_mtx;
 
 	public:
 		CINet_Socket_Provider();

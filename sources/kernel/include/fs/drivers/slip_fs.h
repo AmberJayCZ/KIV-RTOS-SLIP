@@ -2,7 +2,7 @@
 
 #include <fs/drivers/inet_fs.h>
 #include <circbuffer.h>
-#include <stdmutex.h>
+#include <process/spinlock.h>
 
 constexpr uint32_t SLIP_MAX_BOUND_SOCKETS = 10;	// Limit of sockets that SLIP driver can bind
 constexpr auto SLIP_DR_OUT_BUFF_SIZE = 1 << 14;	// Size of SLIP driver output buffer
@@ -90,7 +90,7 @@ class CSLIP_Socket : public CINet_Socket {
 class CSLIP_Driver : public IFilesystem_Driver {
 	private:
 		NonBlocking_Circular_Buffer_Queue<char, SLIP_DR_OUT_BUFF_SIZE> send_buff;
-		mutex_t driver_mtx;
+		spinlock_t driver_mtx;
 		CSLIP_Socket* bound[SLIP_MAX_BOUND_SOCKETS];
 		uint32_t sock_count;
 		IFile* uart_file;
@@ -147,3 +147,12 @@ class CSLIP_Driver : public IFilesystem_Driver {
 
 // SLIP driver singleton
 extern CSLIP_Driver fsSLIP_Driver;
+
+// Diagnostic: how far the last Send_To() got before a crash. The abort marker
+// in the process manager renders this as a row of bars.
+extern volatile uint32_t gSlipTxStage;
+
+// Raw MiniUART register snapshot taken right after On_Register configures 115200.
+extern volatile uint32_t gUartDiagCntl;
+extern volatile uint32_t gUartDiagLsr;
+extern volatile uint32_t gUartDiagBaud;

@@ -2,6 +2,10 @@
 #include <fs/drivers/inet_fs.h>
 #include <stdstring.h>
 
+// Shared with the abort marker so a crash inside header construction is visible.
+extern volatile uint32_t gSlipTxStage;
+void Draw_Slip_Tx_Stage();
+
 constexpr auto _TB_SIZE = 16;
 char _addr_tb[_TB_SIZE];
 
@@ -297,127 +301,123 @@ uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTranspo
 // Fills headers
 bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
 	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length) {
-	uint32_t offset = 0;
-	
-	switch (ip) {
-		case NInternet_Protocol::V4: {
-			offset = sizeof(TIPv4_Header);
-			auto header = reinterpret_cast<TIPv4_Header*>(buff);
-			header->IPVersion = static_cast<uint8_t>(NInternet_Protocol::V4);
-			header->IHL = 5; /* Fixed to 5*4 B as options are not supported ATP */
-			header->DSCP = static_cast<uint8_t>(NIP_DSCP::DF);
-			header->ECN = static_cast<uint8_t>(NIP_ECN::NotECT);
-			header->Length = HToN_Port(static_cast<uint16_t>(header->IHL * 4 + _get_header_length(tp) + message_length));
-			header->FragmentID = 0; /* No fragmentation support */
-			header->Flags = 0;
-			header->FragmentOffset = 0;
-			header->TTL = Default_TTL;
-			header->DataProtocol = static_cast<uint8_t>(tp);
-			header->Checksum = 0; // Checksums are zeroed prior to calculation
-			auto src = reinterpret_cast<const TIPv4_Address*>(&source.raw_addr);
-			auto dst = reinterpret_cast<const TIPv4_Address*>(&destination.raw_addr);
-			header->SourceAddress = *src;
-			header->DestinationAddress = *dst;
-			break;
-		}
-		
-		default:
-			return false;
+	if (ip != NInternet_Protocol::V4 || tp != NTransport_Protocol::UDP)
+		return false;
+
+	// Build both headers byte by byte. The buffer has only byte alignment, so
+	// casting it to packed/unpacked structs risks an unaligned access abort.
+	constexpr uint32_t IP_HEADER_LEN = 20;
+	constexpr uint32_t UDP_HEADER_LEN = 8;
+
+	buff[0] = 0x45;                     // IHL = 5, version = 4
+	buff[1] = 0x00;                     // DSCP = 0, ECN = 0
+	const uint16_t total = HToN_Port(static_cast<uint16_t>(IP_HEADER_LEN + UDP_HEADER_LEN + message_length));
+	buff[2] = static_cast<char>(total & 0xFF);
+	buff[3] = static_cast<char>((total >> 8) & 0xFF);
+	buff[4] = 0; buff[5] = 0;           // Fragment ID
+	buff[6] = 0; buff[7] = 0;           // Flags / fragment offset
+	buff[8] = static_cast<char>(Default_TTL);
+	buff[9] = static_cast<char>(tp);    // Encapsulated protocol
+	buff[10] = 0; buff[11] = 0;         // IP checksum (calculated later)
+
+	for (uint32_t i = 0; i < 4; i++) {
+		buff[12 + i] = static_cast<char>(source.raw_addr[i]);
+		buff[16 + i] = static_cast<char>(destination.raw_addr[i]);
 	}
 
-	switch (tp) {
-		case NTransport_Protocol::UDP: {
-			auto header = reinterpret_cast<TUDP_Header*>(&buff[offset]);
-			header->SourcePort = source.port;
-			header->DestinationPort = destination.port;
-			header->Length = HToN_Port(static_cast<uint16_t>(_get_header_length(tp) + message_length));
-			header->Checksum = 0; // Checksums are zeroed prior to calculation
-			return true;
-		}
-		
-		default:
-			return false;
-	}
+	// Ports are stored in network byte order by the socket configuration.
+	buff[20] = static_cast<char>(source.port & 0xFF);
+	buff[21] = static_cast<char>((source.port >> 8) & 0xFF);
+	buff[22] = static_cast<char>(destination.port & 0xFF);
+	buff[23] = static_cast<char>((destination.port >> 8) & 0xFF);
+	const uint16_t udp_len = HToN_Port(static_cast<uint16_t>(UDP_HEADER_LEN + message_length));
+	buff[24] = static_cast<char>(udp_len & 0xFF);
+	buff[25] = static_cast<char>((udp_len >> 8) & 0xFF);
+	buff[26] = 0; buff[27] = 0;         // UDP checksum (calculated later)
+
+	return true;
 }
 
 // TODO: testing
 // Calculates header checksums
 bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
-	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length) {
-	uint32_t offset = 0; // Offset of TP header from buff
-	
-	switch (ip) {
-		case NInternet_Protocol::V4: {
-			auto header = reinterpret_cast<TIPv4_Header*>(buff);
-			auto size = header->IHL * 4;
-			offset = size;
-			uint16_t sum = 0;
-			auto header_arr = reinterpret_cast<uint16_t*>(header);
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const char* message, const uint32_t message_length) {
+	if (ip != NInternet_Protocol::V4 || tp != NTransport_Protocol::UDP)
+		return false;
 
-			for (auto i = 0; i < size / 2; i++) { /* IP checksum is calculated using 16b words */
-				sum = _calculate_1s_complement_sum(sum, _rbo16(header_arr[i]));
-			}
+	constexpr uint32_t IP_HEADER_LEN = 20;
+	constexpr uint32_t UDP_HEADER_LEN = 8;
+	constexpr uint32_t UDP_OFFSET = IP_HEADER_LEN;
 
-			header->Checksum = static_cast<uint16_t>(~sum & 0xFFFF);
-			break;
-		}
-		
-		default:
-			return false;
+	// Read every word byte-wise - no reinterpret_cast into the packet buffer.
+	auto read_word = [](const char* data, uint32_t index) -> uint16_t {
+		return static_cast<uint16_t>(static_cast<uint8_t>(data[index])) |
+		       (static_cast<uint16_t>(static_cast<uint8_t>(data[index + 1])) << 8);
+	};
+
+	uint16_t ip_sum = 0;
+	for (uint32_t i = 0; i < IP_HEADER_LEN; i += 2)
+		ip_sum = _calculate_1s_complement_sum(ip_sum, _rbo16(read_word(buff, i)));
+
+	const uint16_t ip_checksum = static_cast<uint16_t>(~ip_sum & 0xFFFF);
+	buff[10] = static_cast<char>((ip_checksum >> 8) & 0xFF);
+	buff[11] = static_cast<char>(ip_checksum & 0xFF);
+
+#if SLIP_UDP_CHECKSUMS_ENABLED
+	// UDP pseudo header: protocol, length, source/destination addresses.
+	uint16_t sum = _calculate_1s_complement_sum(0, static_cast<uint16_t>(tp));
+	sum = _calculate_1s_complement_sum(sum, static_cast<uint16_t>(UDP_HEADER_LEN + message_length));
+
+	const uint8_t* a = reinterpret_cast<const uint8_t*>(source.raw_addr);
+	const uint8_t* b = reinterpret_cast<const uint8_t*>(destination.raw_addr);
+	for (uint32_t i = 0; i < 4; i += 2) {
+		const uint16_t wa = static_cast<uint16_t>(a[i]) | (static_cast<uint16_t>(a[i + 1]) << 8);
+		const uint16_t wb = static_cast<uint16_t>(b[i]) | (static_cast<uint16_t>(b[i + 1]) << 8);
+		sum = _calculate_1s_complement_sum(sum, _rbo16(wa));
+		sum = _calculate_1s_complement_sum(sum, _rbo16(wb));
 	}
 
-	switch (tp) {
-		case NTransport_Protocol::UDP: {
-			auto tp_header = reinterpret_cast<TUDP_Header*>(&buff[offset]);
-			uint16_t sum = 0;
-			uint8_t tmp[2] = { 0, 0 }; /* 8b zeroes, 8b protocol, 16b datagram length */
-			tmp[1] = static_cast<uint8_t>(tp);
-			sum = _calculate_1s_complement_sum(sum, _rbo16(*reinterpret_cast<uint16_t*>(tmp)));
-			sum = _calculate_1s_complement_sum(sum, _rbo16(HToN_Port(static_cast<uint16_t>(_get_header_length(tp) + message_length))));
-			const auto addr_len_16 = _get_address_length(ip) / 2;
+	// UDP header and payload.
+	for (uint32_t i = 0; i < UDP_HEADER_LEN; i += 2)
+		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(buff, UDP_OFFSET + i)));
 
-			auto a = reinterpret_cast<const uint16_t*>(source.raw_addr);
-			auto b = reinterpret_cast<const uint16_t*>(destination.raw_addr);
+	for (uint32_t i = 0; i + 1 < message_length; i += 2)
+		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(message, i)));
 
-			for (auto i = 0; i < addr_len_16; i++) {
-				sum = _calculate_1s_complement_sum(sum, _rbo16(a[i]));
-				sum = _calculate_1s_complement_sum(sum, _rbo16(b[i]));
-			}
+	uint16_t udp_checksum = static_cast<uint16_t>(~sum & 0xFFFF);
+	if (udp_checksum == 0)
+		udp_checksum = 0xFFFF;
 
-			// The UDP checksum covers the pseudo header, the UDP header and the payload
-			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->Checksum));
-			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->SourcePort));
-			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->DestinationPort));
-			sum = _calculate_1s_complement_sum(sum, _rbo16(tp_header->Length));
-			for (uint32_t i = 0; i < message_length; i += 2) {
-				sum = _calculate_1s_complement_sum(sum, _rbo16(*reinterpret_cast<const uint16_t*>(&buff[offset + sizeof(TUDP_Header) + i])));
-			}
+	buff[UDP_OFFSET + 6] = static_cast<char>((udp_checksum >> 8) & 0xFF);
+	buff[UDP_OFFSET + 7] = static_cast<char>(udp_checksum & 0xFF);
+#else
+	(void)source;
+	(void)destination;
+	(void)message;
+	(void)message_length;
+#endif
 
-			tp_header->Checksum = static_cast<uint16_t>(~sum & 0xFFFF);
-
-			// If calculated checksum is 0, it may be interpreted as no checksum, so set all 1s instead
-			if (tp_header->Checksum == 0)
-				tp_header->Checksum = 0xFFFF;
-
-			return true;
-		}
-		
-		default:
-			return false;
-	}
+	return true;
 }
 
 // TODO: testing
 // Creates headers, fills them and calculates checksums
 uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp, 
-	const TIP_Address_Container& source, const TIP_Address_Container& destination, const uint32_t message_length) {
+	const TIP_Address_Container& source, const TIP_Address_Container& destination, const char* message, const uint32_t message_length) {
 	uint32_t written = _create_headers(buff, ip, tp);
-	
+	gSlipTxStage = 2;
+	Draw_Slip_Tx_Stage();
+
 	if (!_fill_headers(buff, ip, tp, source, destination, message_length))
 		return 0;
+	gSlipTxStage = 3;
+	Draw_Slip_Tx_Stage();
 
-	if (!_calculate_header_checksums(buff, ip, tp, source, destination, message_length))
+	// IPv4 header checksum is mandatory; UDP checksum stays zero by default.
+	if (!_calculate_header_checksums(buff, ip, tp, source, destination, message, message_length))
 		return 0;
+	gSlipTxStage = 4;
+	Draw_Slip_Tx_Stage();
 
 	return written;
 }
@@ -614,21 +614,20 @@ CINet_Socket_Provider::CINet_Socket_Provider() {
 		bound[i] = nullptr;
 	}
 
-	provider_mtx = mutex_create("socket_mtx");
+	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
+	spinlock_init(&provider_mtx);
 	sock_count = 0;
 }
 
 CINet_Socket_Provider::~CINet_Socket_Provider() {
-	mutex_destroy(provider_mtx);
+	//
 }
 
 bool CINet_Socket_Provider::Register_Socket(CINet_Socket* socket) {
 	if (sock_count == INET_MAX_REGISTERED_SOCKETS)
 		return false;
 
-	while (!mutex_lock(provider_mtx)) {
-		; /* Active wait until mutex acquired */
-	}
+	spinlock_lock(&provider_mtx);
 
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		if (!bound[i]) {
@@ -638,24 +637,23 @@ bool CINet_Socket_Provider::Register_Socket(CINet_Socket* socket) {
 	}
 
 	sock_count++;
-	mutex_unlock(provider_mtx);
+	spinlock_unlock(&provider_mtx);
 	return true;
 }
 
 bool CINet_Socket_Provider::Unregister_Socket(CINet_Socket* socket_addr) {			
-	while (!mutex_lock(provider_mtx)) {
-		; /* Active wait until mutex acquired */
-	}
+	spinlock_lock(&provider_mtx);
 	
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		if (bound[i] == socket_addr) {
 			bound[i] = nullptr;
 			sock_count--;
+			spinlock_unlock(&provider_mtx);
 			return true;
 		}
 	}
 
-	mutex_unlock(provider_mtx);
+	spinlock_unlock(&provider_mtx);
 	return false;
 }
 
