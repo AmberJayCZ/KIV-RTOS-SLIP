@@ -150,12 +150,23 @@ void Format_Utc(const uint32_t unix_seconds, char* date, char* time) {
  * \remark The panel is 128x32 pixels, so the two lines use the date and the status rows.
  */
 void Show_Status(COLED_Display& display, const char* first, const char* second) {
-    display.Clear(false);
+    // Do not Clear() here: Clear() flips an empty buffer to the panel, so the
+    // display goes black between that flip and the flip that draws the text.
+    // With several diagnostics in a row this looks like a dead/blank screen.
     display.Put_String(0, OLED_DATE_LINE, first);
     if (second)
         display.Put_String(0, OLED_STATUS_LINE, second);
 
     display.Flip();
+}
+
+// Progress reporting for the query routine. main() points this at its display so
+// a stall can be narrowed down to a specific call without guessing from a blank panel.
+COLED_Display* gDiagDisplay = nullptr;
+
+void Show_Diag(const char* first, const char* second) {
+    if (gDiagDisplay)
+        Show_Status(*gDiagDisplay, first, second);
 }
 
 /**
@@ -226,8 +237,14 @@ bool Query_Ntp(const uint32_t socket, uint32_t& unix_seconds) {
         const uint32_t tick = get_tick_count();
         Build_Request(request, tick);
 
-        if (write(socket, request, NTP_PACKET_SIZE) != NTP_PACKET_SIZE)
+        // Show this before sending: touching the OLED over I2C between write()
+        // and the first read() can overrun the MiniUART's 8-byte RX FIFO while
+        // the host's reply is arriving, corrupting the frame.
+        Show_Diag("NTP client", "sending request");
+        if (write(socket, request, NTP_PACKET_SIZE) != NTP_PACKET_SIZE) {
+            Show_Diag("NTP write failed", "check SLIP");
             return false;
+        }
 
         const uint32_t deadline = get_tick_count() + REPLY_TIMEOUT_TICKS;
         while (static_cast<int32_t>(get_tick_count() - deadline) < 0) {
@@ -254,7 +271,17 @@ bool Query_Ntp(const uint32_t socket, uint32_t& unix_seconds) {
  */
 int main(int argc, char** argv) {
     COLED_Display display("DEV:oled");
+    gDiagDisplay = &display;
+
+    if (!display.Is_Opened()) {
+        // There is no way to report a failure on a display that cannot be opened,
+        // so just stop here instead of continuing with an unusable handle.
+        sleep(Indefinite);
+        return 1;
+    }
+
     Show_Status(display, "NTP client", "opening DEV:slip");
+    sleep(DISPLAY_SLEEP_TICKS);
 
     const uint32_t socket = open("DEV:slip", NFile_Open_Mode::Read_Write);
     if (socket == static_cast<uint32_t>(-1)) {
@@ -262,6 +289,11 @@ int main(int argc, char** argv) {
         sleep(Indefinite);
         return 1;
     }
+
+    // Keep each initialization step on the panel for one refresh period so it is
+    // possible to tell exactly where startup stopped if the OLED appears frozen.
+    Show_Status(display, "DEV:slip ready", "configuring");
+    sleep(DISPLAY_SLEEP_TICKS);
 
     TSLIP_Socket_Config config;
     config.has_local = true;
@@ -278,11 +310,15 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    Show_Status(display, "SLIP ready", "querying NTP");
+    sleep(DISPLAY_SLEEP_TICKS);
+
     bool synchronized = false;
     bool last_query_ok = false;
     uint32_t unix_at_sync = 0;
     uint32_t tick_at_sync = 0;
     uint32_t next_sync = get_tick_count();
+    uint32_t retry_cycle = 0;
 
     while (true) {
         const uint32_t now = get_tick_count();
@@ -290,6 +326,8 @@ int main(int argc, char** argv) {
         if (!synchronized || static_cast<int32_t>(now - next_sync) >= 0) {
             uint32_t unix_seconds = 0;
             last_query_ok = Query_Ntp(socket, unix_seconds);
+            Show_Diag(last_query_ok ? "NTP reply received" : "NTP no reply",
+                      last_query_ok ? "clock updated" : "retrying");
 
             if (last_query_ok) {
                 synchronized = true;
@@ -316,7 +354,13 @@ int main(int argc, char** argv) {
             display.Flip();
         }
         else {
-            Show_Status(display, "NTP: no reply", "192.168.0.1:123");
+            // Alternate the second line so the panel visibly ticks even when no
+            // server answers - a frozen panel and a stalled task look the same.
+            retry_cycle++;
+            // Both strings are the same length so stale pixels are not left behind
+            // now that updates no longer clear the whole panel first.
+            Show_Status(display, "NTP: no reply",
+                        (retry_cycle & 1) ? "192.168.0.1:123" : "waiting reply..");
         }
 
         sleep(DISPLAY_SLEEP_TICKS);
