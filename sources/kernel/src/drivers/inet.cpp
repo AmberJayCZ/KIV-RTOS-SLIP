@@ -650,21 +650,27 @@ CINet_Socket_Provider::~CINet_Socket_Provider() {
 }
 
 bool CINet_Socket_Provider::Register_Socket(CINet_Socket* socket) {
-	if (sock_count == INET_MAX_REGISTERED_SOCKETS)
-		return false;
-
 	spinlock_lock(&provider_mtx);
 
+	if (sock_count == INET_MAX_REGISTERED_SOCKETS) {
+		spinlock_unlock(&provider_mtx);
+		return false;
+	}
+
+	bool registered = false;
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		if (!bound[i]) {
 			bound[i] = socket;
+			registered = true;
 			break;
 		}
 	}
 
-	sock_count++;
+	if (registered)
+		sock_count++;
+
 	spinlock_unlock(&provider_mtx);
-	return true;
+	return registered;
 }
 
 bool CINet_Socket_Provider::Unregister_Socket(CINet_Socket* socket_addr) {

@@ -445,21 +445,27 @@ CSLIP_Driver::~CSLIP_Driver() {
 }
 
 bool CSLIP_Driver::Register_Socket(CSLIP_Socket* socket) {
-	if (sock_count == SLIP_MAX_BOUND_SOCKETS) /* Socket field is full */
-		return false;
-
 	spinlock_lock(&driver_mtx);
 
+	if (sock_count == SLIP_MAX_BOUND_SOCKETS) { /* Socket field is full */
+		spinlock_unlock(&driver_mtx);
+		return false;
+	}
+
+	bool registered = false;
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		if (!bound[i]) {
 			bound[i] = socket;
+			registered = true;
 			break;
 		}
 	}
 
-	sock_count++;
+	if (registered)
+		sock_count++;
+
 	spinlock_unlock(&driver_mtx);
-	return true;
+	return registered;
 }
 
 bool CSLIP_Driver::Unregister_Socket(CSLIP_Socket* socket_addr) {
