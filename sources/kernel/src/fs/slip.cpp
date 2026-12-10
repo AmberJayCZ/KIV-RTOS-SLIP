@@ -553,12 +553,21 @@ bool CSLIP_Driver::Process_Frame(const char* frame, const uint32_t length) {
 	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len || udp_total_len < tph_len)
 		return false;
 
-	for (auto* socket : bound) {
-		if (socket && socket->Compare_Local_Bind(dst, tp))
-			return socket->Buffer_Write(frame, length) == length;
-	}
+	bool delivered = false;
 
-	return false;
+	// Register_Socket/Unregister_Socket mutate bound[] under driver_mtx, so the
+	// lookup must hold the same lock to avoid handing the frame to a socket that
+	// is being closed.
+	spinlock_lock(&driver_mtx);
+	for (auto* socket : bound) {
+		if (socket && socket->Compare_Local_Bind(dst, tp)) {
+			delivered = socket->Buffer_Write(frame, length) == length;
+			break;
+		}
+	}
+	spinlock_unlock(&driver_mtx);
+
+	return delivered;
 }
 
 void CSLIP_Driver::Run_Driver_Step() {
