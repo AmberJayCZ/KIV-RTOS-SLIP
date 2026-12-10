@@ -147,8 +147,6 @@ void CUART::Write(char c) {
 	}
 
 	// Wait for the transmit holding register to drain, but never spin forever.
-	// If the MiniUART is not clocked or nothing is listening, the NTP task would
-	// hang inside write() and the OLED would stay frozen on "querying NTP".
 	volatile uint32_t attempts = 0;
 	constexpr uint32_t Max_Attempts = 2000000;
 	while (!(mAUX.Get_Register(hal::AUX_Reg::MU_LSR) & (1 << 5))) {

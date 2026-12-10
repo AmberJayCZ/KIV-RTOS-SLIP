@@ -431,10 +431,7 @@ bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
 // ========================================= SLIP Driver ======================================
 
 CSLIP_Driver::CSLIP_Driver() : sock_count(0), uart_file(nullptr), rx_frame_len(0), rx_escape(false), rx_ignore(false) {
-	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
 	spinlock_init(&driver_mtx);
-
-	// Initialize bounding array
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		bound[i] = nullptr;
 	}
@@ -616,12 +613,11 @@ void CSLIP_Driver::Run_Driver_Step() {
 		}
 	}
 
-	// RX drained. Now the TX pump - split so a stall here is distinguishable.
 	SLIP_STAGE(11);
 
 	// Drain the queue one byte at a time. Multi_Remove() can spin in its
 	// partial-count branch when Count()/Empty() disagree under concurrent
-	// access, which is what stalled the TX pump for ~100 s.
+	// access.
 	char byte = 0;
 	uint32_t send_guard = 0;
 	while (send_buff.Remove(&byte) && send_guard++ < SLIP_DR_OUT_BUFF_SIZE) {
@@ -659,8 +655,6 @@ void CSLIP_Driver::On_Register() {
 }
 
 IFile* CSLIP_Driver::Open_File(const char*, NFile_Open_Mode mode) {
-	// Socket parameters are always configured through IOCtl(Set_Params); the
-	// old textual DEV:slip/<protocol>/<endpoint> path syntax is gone.
 	return new CSLIP_Socket(mode);
 }
 

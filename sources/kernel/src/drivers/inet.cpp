@@ -1,6 +1,6 @@
 #include <drivers/inet.h>
-#include <fs/drivers/inet_fs.h>
 #include <drivers/slip_diag.h>
+#include <fs/drivers/inet_fs.h>
 #include <stdstring.h>
 
 // ======================= Internal functions 1 =========================
@@ -9,8 +9,8 @@
  * \brief Swaps the byte order of a 16-bit value.
  * \param val Value in host or network byte order.
  * \return Value with swapped bytes.
- * \remark The swap must exchange the two bytes of the value, i.e. mask the low byte before shifting it into the high
- * position.
+ * \remark The swap must exchange the two bytes of the value, i.e. mask the low
+ * byte before shifting it into the high position.
  */
 uint16_t _rbo16(const uint16_t val) {
 	return static_cast<uint16_t>(((val & 0x00FF) << 8) | ((val >> 8) & 0x00FF));
@@ -53,7 +53,6 @@ bool Compare_Addresses(const TIP_Address_Container& a, const TIP_Address_Contain
 TNetwork_Port HToN_Port(const TNetwork_Port port) {
 	return _rbo16(port);
 }
-
 
 // ======================= Internal functions 2 ================================
 
@@ -235,7 +234,7 @@ uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport
 		return 0;
 	SLIP_STAGE(3);
 
-	// IPv4 header checksum is mandatory; UDP checksum stays zero by default.
+	// IPv4 header checksum is mandatory, UDP checksum stays zero by default.
 	if (!_calculate_header_checksums(buff, ip, tp, source, destination, message, message_length))
 		return 0;
 	SLIP_STAGE(4);
@@ -249,9 +248,10 @@ uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport
  * \param ip Internet protocol version.
  * \param iph_length IPv4 header length in bytes.
  * \param tp Transport protocol carried by the packet.
- * \return True when the IPv4 header is valid and the transport protocol is supported.
- * \remark UDP checksum verification is intentionally omitted to keep the minimal stack independent of the transported
- * payload.
+ * \return True when the IPv4 header is valid and the transport protocol is
+ * supported.
+ * \remark UDP checksum verification is intentionally omitted to keep the
+ * minimal stack independent of the transported payload.
  */
 bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, const uint32_t iph_length,
 							  const NTransport_Protocol tp) {
@@ -279,7 +279,8 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
-			// The UDP checksum is not verified, because the minimal stack validates only the IPv4 header checksum
+			// The UDP checksum is not verified, because the minimal stack validates
+			// only the IPv4 header checksum
 			return true;
 		}
 
@@ -319,7 +320,8 @@ bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTranspo
  * \param thl Transport header length in bytes.
  * \param total_length Transport header and payload length in bytes.
  * \return True for a supported transport protocol.
- * \remark The previous UDP branch fell through to the failure branch, so no UDP packet could ever be accepted.
+ * \remark The previous UDP branch fell through to the failure branch, so no UDP
+ * packet could ever be accepted.
  */
 bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TIP_Address_Container& src,
 					  TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length) {
@@ -358,7 +360,8 @@ bool CINet_Socket::Compare_Incoming_Destination(const TIP_Address_Container& in_
 
 NINet_Socket_Errors CINet_Socket::Configure(const NInternet_Protocol internet, const NTransport_Protocol transport) {
 	if (flags & static_cast<uint8_t>(NINet_Socket_Flags::CONFIGURED))
-		return NINet_Socket_Errors::REPEATED_CALL; // Overwriting configuration is not permitted
+		return NINet_Socket_Errors::REPEATED_CALL; // Overwriting configuration is
+												   // not permitted
 
 	ip = internet;
 	tp = transport;
@@ -368,10 +371,12 @@ NINet_Socket_Errors CINet_Socket::Configure(const NInternet_Protocol internet, c
 
 NINet_Socket_Errors CINet_Socket::Bind(const TIP_Address_Container& local) {
 	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::CONFIGURED)))
-		return NINet_Socket_Errors::BIND_FAIL; // Cannot bind if socket not configured
+		return NINet_Socket_Errors::BIND_FAIL; // Cannot bind if socket not
+											   // configured
 
 	if (local._ip != ip || sINet_Socket_Provider.Get_Socket(local, tp))
-		return NINet_Socket_Errors::REPEATED_CALL; // Overriding binding is not permitted
+		return NINet_Socket_Errors::REPEATED_CALL; // Overriding binding is not
+												   // permitted
 
 	local_addr = local;
 	flags |= static_cast<uint8_t>(NINet_Socket_Flags::BOUND);
@@ -380,7 +385,8 @@ NINet_Socket_Errors CINet_Socket::Bind(const TIP_Address_Container& local) {
 
 NINet_Socket_Errors CINet_Socket::Connect(const TIP_Address_Container& remote) {
 	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::BOUND)))
-		return NINet_Socket_Errors::CONNECT_FAIL; // Cannot connect if socket not bound
+		return NINet_Socket_Errors::CONNECT_FAIL; // Cannot connect if socket not
+												  // bound
 
 	if (remote._ip != ip)
 		return NINet_Socket_Errors::CONNECT_FAIL; // Need to bind to same address
@@ -440,14 +446,14 @@ bool CINet_Socket::Close() {
 	return true;
 }
 
-// ============================ Socket Provider ===================================
+// ============================ Socket Provider
+// ===================================
 
 CINet_Socket_Provider::CINet_Socket_Provider() {
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		bound[i] = nullptr;
 	}
 
-	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
 	spinlock_init(&provider_mtx);
 	sock_count = 0;
 }
