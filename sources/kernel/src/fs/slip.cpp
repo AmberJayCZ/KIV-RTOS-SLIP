@@ -185,7 +185,7 @@ uint32_t CSLIP_Socket::Send(const char* buff, const uint32_t num) {
  * \param num Payload length.
  * \param addr Destination endpoint.
  * \return Number of payload bytes accepted, or INET_SOCKET_ERROR on failure.
- * \remark The socket is connected, so the datagram always uses the configured remote endpoint.
+ * \remark The destination is taken from addr; Send() passes the configured remote endpoint.
  * \remark Header encoding, payload encoding and queueing happen before the UART is pumped, so a small datagram is
  * transmitted in one step.
  */
@@ -194,7 +194,7 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 		return INET_SOCKET_ERROR;
 
 	SLIP_STAGE(1);
-	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, buff, num);
+	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, addr, buff, num);
 	if (header_len == 0 || header_len >= SLIP_TB_SIZE)
 		return INET_SOCKET_ERROR;
 
