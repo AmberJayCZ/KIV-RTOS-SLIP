@@ -185,7 +185,7 @@ uint32_t CSLIP_Socket::Send(const char* buff, const uint32_t num) {
  * \param num Payload length.
  * \param addr Destination endpoint.
  * \return Number of payload bytes accepted, or INET_SOCKET_ERROR on failure.
- * \remark The socket is connected, so the datagram always uses the configured remote endpoint.
+ * \remark The destination is taken from addr; Send() passes the configured remote endpoint.
  * \remark Header encoding, payload encoding and queueing happen before the UART is pumped, so a small datagram is
  * transmitted in one step.
  */
@@ -194,7 +194,7 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 		return INET_SOCKET_ERROR;
 
 	SLIP_STAGE(1);
-	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, remote_addr, buff, num);
+	const auto header_len = _make_headers(send_transform_buff, ip, tp, local_addr, addr, buff, num);
 	if (header_len == 0 || header_len >= SLIP_TB_SIZE)
 		return INET_SOCKET_ERROR;
 
@@ -219,8 +219,12 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	fsSLIP_Driver.Lock_Buffer();
 
 	SLIP_STAGE(8);
-	fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], msg_enc + header_enc - 1);
+	const uint32_t first_len = msg_enc + header_enc - 1;
 	// -1 because header_enc includes the END tag we overwrote
+	if (fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], first_len) != first_len) {
+		fsSLIP_Driver.Unlock_Buffer();
+		return INET_SOCKET_ERROR;
+	}
 
 	// If encoding was not completed, we encode and send the rest of the message.
 	// Bound the retries so a stuck encoder cannot hard-hang the task.
@@ -228,7 +232,10 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	while (!finished && encode_guard++ < 16) {
 		msg_enc = SLIP_Encode(&buff[str_idx], num - str_idx, send_transform_buff, SLIP_TB_SIZE, endpos, finished);
 		str_idx += endpos;
-		fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc);
+		if (fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc) != msg_enc) {
+			fsSLIP_Driver.Unlock_Buffer();
+			return INET_SOCKET_ERROR;
+		}
 	}
 
 	// Release access to buffer
@@ -237,7 +244,10 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	SLIP_STAGE(10);
 	fsSLIP_Driver.Run_Driver_Step();
 	SLIP_STAGE(11);
-	return num;
+
+	// A truncated encoding means the frame was never terminated, so the peer
+	// cannot decode it - report the failure instead of pretending success.
+	return finished ? num : INET_SOCKET_ERROR;
 }
 
 uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
@@ -285,7 +295,9 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 
 	if (in_ip != NInternet_Protocol::V4 || in_tp != NTransport_Protocol::UDP || iph_len != sizeof(TIPv4_Header) ||
 		ip_total_len < iph_len + sizeof(TUDP_Header)) {
-		Discard_Queue(); // Rejected frame - discard the pending bytes
+		// Only the rest of this frame is discarded, not every queued frame.
+		const uint32_t body = (ip_total_len > sizeof(ip_header)) ? ip_total_len - sizeof(ip_header) : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
@@ -298,31 +310,26 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	uint32_t tph_len = 0;
 	uint32_t udp_total_len = 0;
 	if (!_parse_tp_header(tp_header, in_tp, in_src, in_dst, tph_len, udp_total_len)) {
-		Discard_Queue(); // Malformed frame - discard the pending bytes
+		const uint32_t body = (ip_total_len > sizeof(ip_header)) ? ip_total_len - sizeof(ip_header) : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
 	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len || udp_total_len < tph_len) {
-		Discard_Queue(); // Rejected frame - discard the pending bytes
+		const uint32_t consumed = sizeof(ip_header) + sizeof(tp_header);
+		const uint32_t body = (ip_total_len > consumed) ? ip_total_len - consumed : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
 	const auto payload_len = udp_total_len - tph_len;
 	const auto headers_valid = _verify_header_checksums(ip_header, in_ip, iph_len, in_tp);
-	const auto src_match = Compare_Incoming_Source(in_src) && Compare_Addresses(addr, in_src);
-	char discard_buff[32];
+	// Compare_Incoming_Source already validates the connected remote endpoint.
+	// The caller's addr is an output parameter filled in below.
+	const auto src_match = Compare_Incoming_Source(in_src);
 
 	if (!headers_valid || !src_match) {
-		for (uint32_t discarded = 0; discarded < payload_len;) {
-			const auto chunk =
-				(payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
-			const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
-			if (removed == 0)
-				break;
-
-			discarded += removed;
-		}
-
+		Discard_Bytes(payload_len);
 		return 0;
 	}
 
@@ -331,16 +338,7 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	if (recv_buff.Multi_Remove(buff, copy_len) != copy_len)
 		return 0;
 
-	for (uint32_t discarded = copy_len; discarded < payload_len;) {
-		const auto chunk =
-			(payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
-		const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
-		if (removed == 0)
-			break;
-
-		discarded += removed;
-	}
-
+	Discard_Bytes(payload_len - copy_len);
 	return copy_len;
 }
 
@@ -353,15 +351,19 @@ uint32_t CSLIP_Socket::Buffer_Write(const char* buff, const uint32_t num) {
 }
 
 void CSLIP_Socket::Discard_Queue() {
-	char discard_buff[32];
-	uint32_t discarded = 0;
+	Discard_Bytes(recv_buff.Count());
+}
 
-	while (true) {
-		const auto removed = recv_buff.Multi_Remove(discard_buff, sizeof(discard_buff));
+void CSLIP_Socket::Discard_Bytes(uint32_t count) {
+	char discard_buff[32];
+
+	while (count > 0) {
+		const uint32_t chunk = (count > sizeof(discard_buff)) ? sizeof(discard_buff) : count;
+		const uint32_t removed = recv_buff.Multi_Remove(discard_buff, chunk);
 		if (removed == 0)
 			break;
 
-		discarded += removed;
+		count -= removed;
 	}
 }
 
@@ -429,10 +431,7 @@ bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
 // ========================================= SLIP Driver ======================================
 
 CSLIP_Driver::CSLIP_Driver() : sock_count(0), uart_file(nullptr), rx_frame_len(0), rx_escape(false), rx_ignore(false) {
-	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
 	spinlock_init(&driver_mtx);
-
-	// Initialize bounding array
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		bound[i] = nullptr;
 	}
@@ -443,21 +442,27 @@ CSLIP_Driver::~CSLIP_Driver() {
 }
 
 bool CSLIP_Driver::Register_Socket(CSLIP_Socket* socket) {
-	if (sock_count == SLIP_MAX_BOUND_SOCKETS) /* Socket field is full */
-		return false;
-
 	spinlock_lock(&driver_mtx);
 
+	if (sock_count == SLIP_MAX_BOUND_SOCKETS) { /* Socket field is full */
+		spinlock_unlock(&driver_mtx);
+		return false;
+	}
+
+	bool registered = false;
 	for (auto i = 0; i < SLIP_MAX_BOUND_SOCKETS; i++) {
 		if (!bound[i]) {
 			bound[i] = socket;
+			registered = true;
 			break;
 		}
 	}
 
-	sock_count++;
+	if (registered)
+		sock_count++;
+
 	spinlock_unlock(&driver_mtx);
-	return true;
+	return registered;
 }
 
 bool CSLIP_Driver::Unregister_Socket(CSLIP_Socket* socket_addr) {
@@ -541,12 +546,21 @@ bool CSLIP_Driver::Process_Frame(const char* frame, const uint32_t length) {
 	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len || udp_total_len < tph_len)
 		return false;
 
-	for (auto* socket : bound) {
-		if (socket && socket->Compare_Local_Bind(dst, tp))
-			return socket->Buffer_Write(frame, length) == length;
-	}
+	bool delivered = false;
 
-	return false;
+	// Register_Socket/Unregister_Socket mutate bound[] under driver_mtx, so the
+	// lookup must hold the same lock to avoid handing the frame to a socket that
+	// is being closed.
+	spinlock_lock(&driver_mtx);
+	for (auto* socket : bound) {
+		if (socket && socket->Compare_Local_Bind(dst, tp)) {
+			delivered = socket->Buffer_Write(frame, length) == length;
+			break;
+		}
+	}
+	spinlock_unlock(&driver_mtx);
+
+	return delivered;
 }
 
 void CSLIP_Driver::Run_Driver_Step() {
@@ -599,12 +613,11 @@ void CSLIP_Driver::Run_Driver_Step() {
 		}
 	}
 
-	// RX drained. Now the TX pump - split so a stall here is distinguishable.
 	SLIP_STAGE(11);
 
 	// Drain the queue one byte at a time. Multi_Remove() can spin in its
 	// partial-count branch when Count()/Empty() disagree under concurrent
-	// access, which is what stalled the TX pump for ~100 s.
+	// access.
 	char byte = 0;
 	uint32_t send_guard = 0;
 	while (send_buff.Remove(&byte) && send_guard++ < SLIP_DR_OUT_BUFF_SIZE) {
@@ -641,89 +654,8 @@ void CSLIP_Driver::On_Register() {
 #endif // SLIP_DIAGNOSTICS_ENABLED
 }
 
-IFile* CSLIP_Driver::Open_File(const char* path, NFile_Open_Mode mode) {
-	uint32_t end = 0;
-	NInternet_Protocol ipv = NInternet_Protocol::V4;
-	NTransport_Protocol tpv = NTransport_Protocol::UDP;
-	TIP_Address_Container local;
-	TIP_Address_Container remote;
-	bool parsed_protocols = false;
-	bool parsed_locals = false;
-	bool parsed_remotes = false;
-	bool tmp = false;
-
-	// Parse protocols
-	if (path[end] != '\0') {
-		tmp = Parse_IP(path, end, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_TP(&path[end + 1], end, tpv);
-
-		if (!tmp)
-			return nullptr;
-
-		parsed_protocols = true;
-	}
-
-	// Parse local endpoint
-	if (parsed_protocols && path[end] != '\0') {
-		tmp = Parse_Addr(path, end, local, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_Port(&path[end + 1], end, local);
-
-		if (!tmp)
-			return nullptr;
-
-		local.port = HToN_Port(local.port);
-		parsed_locals = true;
-	}
-
-	// Parse remote endpoint
-	if (parsed_locals && path[end] != '\0') {
-		tmp = Parse_Addr(path, end, remote, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_Port(&path[end + 1], end, remote);
-
-		if (!tmp)
-			return nullptr;
-
-		remote.port = HToN_Port(remote.port);
-		parsed_remotes = true;
-	}
-
-	CSLIP_Socket* socket = new CSLIP_Socket(mode);
-	tmp = true;
-
-	if (parsed_protocols) {
-		tmp = socket->Configure(ipv, tpv) == NINet_Socket_Errors::OK;
-	}
-
-	if (tmp && parsed_locals) {
-		tmp = socket->Bind(local) == NINet_Socket_Errors::OK;
-	}
-
-	if (tmp && parsed_remotes) {
-		tmp = socket->Connect(remote) == NINet_Socket_Errors::OK;
-	}
-
-	if (!tmp) {
-		socket->Close();
-		// maybe call free on pointer?
-		return nullptr;
-	}
-
-	return socket;
+IFile* CSLIP_Driver::Open_File(const char*, NFile_Open_Mode mode) {
+	return new CSLIP_Socket(mode);
 }
 
 CSLIP_Driver fsSLIP_Driver {};

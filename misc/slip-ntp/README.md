@@ -63,6 +63,51 @@ sudo ./run_test.sh /dev/ttyUSB0 180
 
 The capture, responder log and parser output are left in `/tmp/slip-ntp/`.
 
+### Receive-path modes
+
+By default the responder receives requests through an `AF_PACKET` raw socket on `sl0`.
+That path sees the frames before the kernel's local UDP delivery, so it is a workaround for
+hosts that do not hand the SLIP frames to a normal UDP socket.
+
+To test the unbypassed path — the one a normal NTP daemon would use — run:
+
+```sh
+sudo ./run_test.sh --no-bypass /dev/ttyUSB0
+```
+
+`--no-bypass` is an alias for `--receive udp`. The two explicit forms are:
+
+```sh
+sudo ./run_test.sh --receive udp /dev/ttyUSB0     # normal UDP socket
+sudo ./run_test.sh --receive packet /dev/ttyUSB0  # AF_PACKET sniffing (default)
+```
+
+If `--receive packet` passes but `--receive udp` does not, the Pi is sending correctly and
+the problem is on the host: a firewall/`nftables` rule, `rp_filter`, a network namespace
+mismatch, or another listener on UDP port 123. The failure output prints the relevant
+checks.
+
+A confirmed cause on Fedora with `firewalld` is that `sl0` is not assigned to a zone, so it
+uses the default `public` zone, which allows no UDP port 123. `AF_PACKET`/`tcpdump` see
+packets before the `INPUT` chain, but a UDP socket sees them only if the firewall accepts
+them. Allow NTP for the test, for example:
+
+```sh
+sudo firewall-cmd --add-service=ntp          # temporary, default zone
+# or, to keep a dedicated zone for the SLIP subnet:
+sudo firewall-cmd --permanent --new-zone=slip-ntp
+sudo firewall-cmd --permanent --zone=slip-ntp --add-source=192.168.0.0/24
+sudo firewall-cmd --permanent --zone=slip-ntp --add-service=ntp
+sudo firewall-cmd --reload
+```
+
+For a manual responder, use the same choice:
+
+```sh
+sudo python3 ntp_responder.py --bind 192.168.0.1 --receive udp
+sudo python3 ntp_responder.py --bind 192.168.0.1 --no-bypass
+```
+
 ## Manual test
 
 ```sh

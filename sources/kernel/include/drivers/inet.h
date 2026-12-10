@@ -7,31 +7,9 @@ TIP_Address_Container Get_Addr_Container(const NInternet_Protocol ip);
 
 TNetwork_Port HToN_Port(const TNetwork_Port port);
 
-TNetwork_Port NToH_Port(const TNetwork_Port port);
-
-void HToN_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip);
-
-void NToH_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip);
-
-// Parses str according to ip from numbers and dots notation into NBO numeric format, returns prepared container
-TIP_Address_Container AToN(const char* str, const NInternet_Protocol ip);
-
-// Formats address from NBO numeric format into numbers and dots notation, returns pointer to internal field
-char* NToA(const TIP_Address_Container& addr);
-
 // Compares adresses. Returns true when ports and addresses match or when ports match, A is Any and B is not None. If
 // addresses have different protocols, returns false.
 bool Compare_Addresses(const TIP_Address_Container& a, const TIP_Address_Container& b);
-
-uint32_t _get_header_length(const NInternet_Protocol ip);
-
-// uint32_t _get_header_length(const TIP_Header_Pretext& p);
-
-uint32_t _get_header_length(const NTransport_Protocol tp);
-
-uint32_t _get_address_length(const NInternet_Protocol ip);
-
-uint32_t _get_data_length(const char* h, const NTransport_Protocol tp);
 
 // TODO: write
 bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp,

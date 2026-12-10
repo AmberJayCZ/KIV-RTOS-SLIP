@@ -59,6 +59,14 @@ class CSLIP_Socket : public CINet_Socket {
 	 */
 	void Discard_Queue();
 
+	/**
+	 * \brief Discards at most count bytes from the socket receive queue.
+	 * \param count Number of bytes to remove.
+	 * \remark Used to skip just the rest of a rejected frame while keeping any
+	 * following frames intact.
+	 */
+	void Discard_Bytes(uint32_t count);
+
 	// IFile implementation - all methods for future reference
 
 	// uint32_t Read(char* buffer, uint32_t num) override;
@@ -72,7 +80,7 @@ class CSLIP_Socket : public CINet_Socket {
 	 * \param dir Requested IOCtl operation.
 	 * \param ctlptr Pointer to a TSLIP_Socket_Config structure.
 	 * \return True when all requested configuration steps succeeded.
-	 * \remark This is the minimal configuration path for the NTP client; it avoids the unfinished DEV:slip path parser.
+	 * \remark This is the only way to configure a SLIP socket; DEV:slip itself carries no endpoint parameters.
 	 */
 	bool IOCtl(NIOCtl_Operation dir, void* ctlptr) override;
 
