@@ -1,0 +1,56 @@
+# Formatting used by the KIV-RTOS-SLIP kernel/network code (tab-indented,
+# K&R braces, 120-column limit).  Place at sources/ so it applies to all C/C++
+# sources under kernel/, stdlib/, stdutils/ and userspace/.
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# --- Indentation -----------------------------------------------------------
+UseTab: Always
+IndentWidth: 4
+TabWidth: 4
+ContinuationIndentWidth: 4
+IndentCaseLabels: true
+AccessModifierOffset: 4     # `private:`/`public:` are one level inside the class
+NamespaceIndentation: None
+ConstructorInitializerIndentWidth: 4
+
+# --- Braces ----------------------------------------------------------------
+# Function and control braces on the same line (`if (...) {`), `else`/`catch`
+# on their own line after the closing brace.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: false
+  AfterControlStatement: Never
+  BeforeElse: true
+  BeforeCatch: true
+  AfterClass: false
+  AfterEnum: false
+  AfterStruct: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeLambdaBody: false
+  SplitEmptyFunction: false
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+
+# --- Spacing ---------------------------------------------------------------
+PointerAlignment: Left      # `const char* data`, `TIP_Address_Container& addr`
+Cpp11BracedListStyle: false # `{ 1, 2 }` rather than `{1, 2}`
+SpaceBeforeCpp11BracedList: true
+AlignTrailingComments: false
+
+# --- Wrapping --------------------------------------------------------------
+ColumnLimit: 120
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# --- Includes --------------------------------------------------------------
+SortIncludes: false         # include order is manual/grouped by the authors
+IncludeBlocks: Preserve
+
+# --- Comments --------------------------------------------------------------
+FixNamespaceComments: false
+ReflowComments: true

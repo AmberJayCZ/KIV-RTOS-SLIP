@@ -1,35 +1,61 @@
 #pragma once
 
 #include <drivers/bridges/inet_defs.h>
-#include <drivers/uart.h>
-#include <fs/filesystem.h>
 
-constexpr auto INET_SOCKET_BUFFER_SIZE = 2048; /* 2kB buffer for each socket (4kB - input and output buffers) */
-constexpr auto PORT_RANGE = 0xFFFF; /* Maximum of ports */
+// Provides address container initialized with IP version
+TIP_Address_Container Get_Addr_Container(const NInternet_Protocol ip);
 
-/* Network socket class */
-class TINet_Socket : public IFile {
-	// TODO
-};
+TNetwork_Port HToN_Port(const TNetwork_Port port);
 
-class CINet {
-	private:
-		CUART& uart;
-		TINet_Socket* bindings[PORT_RANGE] { nullptr }; /* Mapping of socket bindings - only simple array as just UDP is supported so we do not need to implement a multikey map yet - ports in network format are used as indices */
-		
+// Compares adresses. Returns true when ports and addresses match or when ports match, A is Any and B is not None. If
+// addresses have different protocols, returns false.
+bool Compare_Addresses(const TIP_Address_Container& a, const TIP_Address_Container& b);
 
-	public:
-		CINet(CUART& uart);
+// TODO: write
+bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp,
+					  TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& ihl, uint32_t& total_length);
 
-		// TINet_Socket* Get_Socket(const TNetwork_Port port, const NTransport_Protocol protocol); // Returns pointer to socket (can be null if there is no socket with these identifiers), port is in host format
-};
+/**
+ * \brief Parses transport-layer ports and length.
+ * \return True for a supported transport protocol.
+ */
+bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TIP_Address_Container& src,
+					  TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length);
 
-TNetwork_Port Host_To_Network(TNetwork_Port port);
+// The IPv4 header checksum is mandatory - Linux drops packets with a bad one,
+// so it is always calculated. The UDP checksum is optional in IPv4 and stays
+// zero unless SLIP_UDP_CHECKSUMS is defined.
+#ifdef SLIP_UDP_CHECKSUMS
+#define SLIP_UDP_CHECKSUMS_ENABLED 1
+#else
+#define SLIP_UDP_CHECKSUMS_ENABLED 0
+#endif
 
-TNetwork_Port Network_To_Host(TNetwork_Port port);
+// TODO: testing
+uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp);
 
-template <NInternet_Protocol IP>
-TIP_Address<IP> Host_To_Network(TIP_Address<IP>);
+// TODO: testing
+bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
+				   const TIP_Address_Container& source, const TIP_Address_Container& destination,
+				   const uint32_t message_length);
 
-template <NInternet_Protocol IP>
-TIP_Address<IP> Network_To_Host(TIP_Address<IP>);
+/**
+ * \brief Calculates the IPv4 header checksum and leaves the UDP checksum disabled.
+ * \remark UDP checksum 0 is legal for IPv4 and keeps the minimal stack independent of payload length during header
+ * creation.
+ */
+bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
+								 const TIP_Address_Container& source, const TIP_Address_Container& destination,
+								 const char* message, const uint32_t message_length);
+
+// TODO: testing
+uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
+					   const TIP_Address_Container& source, const TIP_Address_Container& destination,
+					   const char* message, const uint32_t message_length);
+
+/**
+ * \brief Verifies the IPv4 header checksum.
+ * \remark UDP checksum verification is intentionally omitted because this stack emits checksum 0.
+ */
+bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, const uint32_t iph_length,
+							  const NTransport_Protocol tp);

@@ -9,579 +9,609 @@
 #include <memory/pt_alloc.h>
 
 #include <fs/filesystem.h>
+#include <fs/drivers/slip_fs.h>
 
 #include <drivers/uart.h>
 #include <drivers/timer.h>
+#include <drivers/oled_ssd1306.h>
 
 // "importovane" funkce z asm
 extern "C" {
-    void user_process_bootstrap();
-    void system_process_bootstrap();
-    void context_switch(TCPU_Context* ctx_to, TCPU_Context* ctx_from);
-    void context_switch_first(TCPU_Context* ctx_to, TCPU_Context* ctx_from);
+void user_process_bootstrap();
+void system_process_bootstrap();
+void context_switch(TCPU_Context* ctx_to, TCPU_Context* ctx_from);
+void context_switch_first(TCPU_Context* ctx_to, TCPU_Context* ctx_from);
 };
 
 CProcess_Manager sProcessMgr;
 
-CProcess_Manager::CProcess_Manager()
-    : mLast_PID(0), mProcess_List_Head(nullptr), mCurrent_Task_Node(nullptr) {
-    //mSchedule_Fnc = &CProcess_Manager::Schedule_RR;
-    mSchedule_Fnc = &CProcess_Manager::Schedule_EDF;
+CProcess_Manager::CProcess_Manager() : mLast_PID(0), mProcess_List_Head(nullptr), mCurrent_Task_Node(nullptr) {
+	// mSchedule_Fnc = &CProcess_Manager::Schedule_RR;
+	mSchedule_Fnc = &CProcess_Manager::Schedule_EDF;
 }
 
 TTask_Struct* CProcess_Manager::Get_Current_Process() const {
-    return mCurrent_Task_Node ? mCurrent_Task_Node->task : nullptr;
+	return mCurrent_Task_Node ? mCurrent_Task_Node->task : nullptr;
 }
 
 TTask_Struct* CProcess_Manager::Get_Process_By_PID(uint32_t pid) const {
-    CProcess_List_Node* node = mProcess_List_Head;
-    while (node != nullptr) {
-        if (node->task->pid == pid) {
-            return node->task;
-        }
+	CProcess_List_Node* node = mProcess_List_Head;
+	while (node != nullptr) {
+		if (node->task->pid == pid) {
+			return node->task;
+		}
 
-        node = node->next;
-    }
+		node = node->next;
+	}
 
-    return nullptr;
+	return nullptr;
 }
 
 void CProcess_Manager::Block_Current_Process() {
-    TTask_Struct* cur = Get_Current_Process();
+	TTask_Struct* cur = Get_Current_Process();
 
-    cur->state = NTask_State::Blocked;
+	cur->state = NTask_State::Blocked;
 
-    // TODO: doopravdy to takto chceme?
-    //if (cur->notified_deadline != Deadline_Unchanged)
-    //    cur->deadline = Indefinite;
+	// TODO: doopravdy to takto chceme?
+	// if (cur->notified_deadline != Deadline_Unchanged)
+	//    cur->deadline = Indefinite;
 
-    Schedule();
+	Schedule();
 }
 
 bool CProcess_Manager::Notify_Process(uint32_t pid, IFile* notifier_file) {
-    TTask_Struct* task = Get_Process_By_PID(pid);
-    if (!task || task->state != NTask_State::Blocked) {
-        return false;
-    }
+	TTask_Struct* task = Get_Process_By_PID(pid);
+	if (!task || task->state != NTask_State::Blocked) {
+		return false;
+	}
 
-    // pokud task ceka pomoci WaitAll na vice souboru, je treba ulozit, ze ktereho souboru prisla notifikace
-    if (task->is_multi_file_wait) {
-        for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
-            if (task->opened_files[i] == notifier_file) {
-                task->multi_wait_ready_fd = i;
-                break;
-            }
-        }
-    }
+	// pokud task ceka pomoci WaitAll na vice souboru, je treba ulozit, ze ktereho souboru prisla notifikace
+	if (task->is_multi_file_wait) {
+		for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
+			if (task->opened_files[i] == notifier_file) {
+				task->multi_wait_ready_fd = i;
+				break;
+			}
+		}
+	}
 
-    return Notify_Process(task);
+	return Notify_Process(task);
 }
 
 bool CProcess_Manager::Notify_Process(TTask_Struct* proc) {
-    if (!proc) {
-        return false;
-    }
+	if (!proc) {
+		return false;
+	}
 
-    // ve slozitejsich planovacich by tady mohl byt treba i presun do jine fronty procesu, apod.
-    proc->state = NTask_State::Runnable;
+	// ve slozitejsich planovacich by tady mohl byt treba i presun do jine fronty procesu, apod.
+	proc->state = NTask_State::Runnable;
 
-    // pokud byla nastavena "budouci" deadline, nastavime skutecnou deadline
-    if (proc->notified_deadline != Deadline_Unchanged) {
-        proc->deadline = sTimer.Get_Tick_Count() + proc->notified_deadline;
-    }
-    // pozor: tady nesmime mazat budouci deadline - co kdyby byl proces probuzen falesne? (stolen wakeup)
-    //        v kernelu by se to sice stavat uplne nemelo, ale co kdybychom se nekde upsali
+	// pokud byla nastavena "budouci" deadline, nastavime skutecnou deadline
+	if (proc->notified_deadline != Deadline_Unchanged) {
+		proc->deadline = sTimer.Get_Tick_Count() + proc->notified_deadline;
+	}
+	// pozor: tady nesmime mazat budouci deadline - co kdyby byl proces probuzen falesne? (stolen wakeup)
+	//        v kernelu by se to sice stavat uplne nemelo, ale co kdybychom se nekde upsali
 
-    return true;
+	return true;
 }
 
 uint32_t CProcess_Manager::Create_Process(unsigned char* elf_file_data, unsigned int elf_file_length, bool is_system) {
-    CProcess_List_Node* procnode = sKernelMem.Alloc<CProcess_List_Node>();
+	CProcess_List_Node* procnode = sKernelMem.Alloc<CProcess_List_Node>();
 
-    procnode->next = mProcess_List_Head;
-    procnode->prev = nullptr;
-    mProcess_List_Head->prev = procnode;
-    mProcess_List_Head = procnode;
+	procnode->next = mProcess_List_Head;
+	procnode->prev = nullptr;
+	mProcess_List_Head->prev = procnode;
+	mProcess_List_Head = procnode;
 
-    if (!mCurrent_Task_Node) {
-        mCurrent_Task_Node = procnode;
-    }
+	if (!mCurrent_Task_Node) {
+		mCurrent_Task_Node = procnode;
+	}
 
-    procnode->task = sKernelMem.Alloc<TTask_Struct>();
+	procnode->task = sKernelMem.Alloc<TTask_Struct>();
 
-    auto* task = procnode->task;
+	auto* task = procnode->task;
 
-    task->pid = ++mLast_PID;
-    task->sched_static_priority = 5;    // TODO: pro ted je to jen hardcoded hodnota, do budoucna urcite bude nutne dovolit specifikovat
-    task->sched_counter = task->sched_static_priority;
-    task->state = NTask_State::New;
-    task->deadline = Indefinite; // task si zatim nestanovil deadline, udela to az to bude aktualni v deadline syscallu
-    task->notified_deadline = Indefinite;
-    task->page_count = 0;
+	task->pid = ++mLast_PID;
+	task->sched_static_priority =
+		5; // TODO: pro ted je to jen hardcoded hodnota, do budoucna urcite bude nutne dovolit specifikovat
+	task->sched_counter = task->sched_static_priority;
+	task->state = NTask_State::New;
+	task->deadline = Indefinite; // task si zatim nestanovil deadline, udela to az to bude aktualni v deadline syscallu
+	task->notified_deadline = Indefinite;
+	task->page_count = 0;
 
-    // lr = co zacit vykonavat po bootstrapu, 0x8000 je misto, kam je relokovany v kazde nasi binarce symbol _start, tedy vstupni bod programu
-    //task->cpu_context.lr = 0x8000;
-    // nyni mame ale implementovany i ELF loader, takze po nacteni ELF souboru lze vycist, kde je vlastne vstupni bod programu
+	// lr = co zacit vykonavat po bootstrapu, 0x8000 je misto, kam je relokovany v kazde nasi binarce symbol _start,
+	// tedy vstupni bod programu
+	// task->cpu_context.lr = 0x8000;
+	// nyni mame ale implementovany i ELF loader, takze po nacteni ELF souboru lze vycist, kde je vlastne vstupni bod
+	// programu
 
-    // pc = "aktualni" kod k provadeni, tedy bootstrap procesu v jadre - lisi se fakticky jen tim, zda je do CPSR vlozen rezim uzivatelsky nebo systemovy,
-    // ale teoreticky muzeme chtit pridat jeste dalsi veci specificke pro nejaky z rezimu
-    task->cpu_context.pc = is_system ? reinterpret_cast<unsigned long>(&system_process_bootstrap) : reinterpret_cast<unsigned long>(&user_process_bootstrap);
-    // sp = zasobnik, vzdy je relokovany na nejakou fixni pamet, pro nas je jednoduche volit ho o velikosti 1MB
-    // pozn. zasobnik roste na druhou stranu, takze musime SP nastavit na konec stranky
-    task->cpu_context.sp = 0x90000000 + mem::PageSize;
+	// pc = "aktualni" kod k provadeni, tedy bootstrap procesu v jadre - lisi se fakticky jen tim, zda je do CPSR vlozen
+	// rezim uzivatelsky nebo systemovy, ale teoreticky muzeme chtit pridat jeste dalsi veci specificke pro nejaky z
+	// rezimu
+	task->cpu_context.pc = is_system ? reinterpret_cast<unsigned long>(&system_process_bootstrap)
+									 : reinterpret_cast<unsigned long>(&user_process_bootstrap);
+	// sp = zasobnik, vzdy je relokovany na nejakou fixni pamet, pro nas je jednoduche volit ho o velikosti 1MB
+	// pozn. zasobnik roste na druhou stranu, takze musime SP nastavit na konec stranky
+	task->cpu_context.sp = 0x90000000 + mem::PageSize;
 
-    // alokujeme stranku pro kod a pro zasobnik
-    uint32_t code_page_phys = static_cast<unsigned long>(sPage_Manager.Alloc_Page()) - mem::MemoryVirtualBase;
-    uint32_t stack_page_phys = static_cast<unsigned long>(sPage_Manager.Alloc_Page()) - mem::MemoryVirtualBase;
-    task->page_count += 2;
-    
-    // alokujeme tabulku stranek procesu z poolu
-    uint32_t* pt = sPT_Alloc.Alloc();
+	// alokujeme stranku pro kod a pro zasobnik
+	uint32_t code_page_phys = static_cast<unsigned long>(sPage_Manager.Alloc_Page()) - mem::MemoryVirtualBase;
+	uint32_t stack_page_phys = static_cast<unsigned long>(sPage_Manager.Alloc_Page()) - mem::MemoryVirtualBase;
+	task->page_count += 2;
 
-    // zkopirujeme zakladni kernelovou tabulku - to proto, aby zustalo mapovani 0xFxxxxxxx a 0xCxxxxxxx adres (kod a data) a mohli jsme vykonavat
-    // napr. obsluhu systemoveho volani beze zmeny adresniho prostoru
-    // pozn.: tohle kopirovani se da odbourat korektnim pouzitim TTBR1 - pak by TTBR1 prekladal vse napr. od 0x8xxxxxxx vyse a TTBR0 by zustal pro spodni cast adr. rozsahu
-    //        pro jednoduchost ted nechme takto, dvojice bazovych registru pro tabulky stranek jsou spise specialita ARMu a pribuznych procesoru
-    copy_kernel_page_table_to(pt);
+	// alokujeme tabulku stranek procesu z poolu
+	uint32_t* pt = sPT_Alloc.Alloc();
 
-    // namapujeme kodovou stranku na zacatek virtualni pameti
-    map_memory(pt, code_page_phys, 0x00000000);
-    // namapujeme zasobnik na 0x90000000
-    map_memory(pt, stack_page_phys, 0x90000000);
+	// zkopirujeme zakladni kernelovou tabulku - to proto, aby zustalo mapovani 0xFxxxxxxx a 0xCxxxxxxx adres (kod a
+	// data) a mohli jsme vykonavat napr. obsluhu systemoveho volani beze zmeny adresniho prostoru pozn.: tohle
+	// kopirovani se da odbourat korektnim pouzitim TTBR1 - pak by TTBR1 prekladal vse napr. od 0x8xxxxxxx vyse a TTBR0
+	// by zustal pro spodni cast adr. rozsahu
+	//        pro jednoduchost ted nechme takto, dvojice bazovych registru pro tabulky stranek jsou spise specialita
+	//        ARMu a pribuznych procesoru
+	copy_kernel_page_table_to(pt);
 
-    // nakopirujeme kod do kodove stranky, vysledkem nacitani je i PC vstupniho bodu procesu
-    const uint32_t elf_pc = CELF_Loader::Load_ELF32_Image(elf_file_data, reinterpret_cast<unsigned char*>(code_page_phys) + mem::MemoryVirtualBase, mem::PageSize);
-    if (elf_pc == CELF_Loader::Invalid_Entry_Point) {
-        // pokud se nepodarilo nacteni, uvolnime alokovane zdroje a vratime chybu
-        sPT_Alloc.Free(pt);
-        sPage_Manager.Free_Page(code_page_phys + mem::MemoryVirtualBase);
-        sPage_Manager.Free_Page(stack_page_phys + mem::MemoryVirtualBase);
-        sKernelMem.Free(procnode->task);
-        sKernelMem.Free(procnode);
-        return Invalid_PID;
-    }
+	// namapujeme kodovou stranku na zacatek virtualni pameti
+	map_memory(pt, code_page_phys, 0x00000000);
+	// namapujeme zasobnik na 0x90000000
+	map_memory(pt, stack_page_phys, 0x90000000);
 
-    // nastavime PC procesu na vstupni bod programu, ktery jsme nacetli z ELF souboru
-    task->cpu_context.lr = elf_pc;
+	// nakopirujeme kod do kodove stranky, vysledkem nacitani je i PC vstupniho bodu procesu
+	const uint32_t elf_pc = CELF_Loader::Load_ELF32_Image(
+		elf_file_data, reinterpret_cast<unsigned char*>(code_page_phys) + mem::MemoryVirtualBase, mem::PageSize);
+	if (elf_pc == CELF_Loader::Invalid_Entry_Point) {
+		// pokud se nepodarilo nacteni, uvolnime alokovane zdroje a vratime chybu
+		sPT_Alloc.Free(pt);
+		sPage_Manager.Free_Page(code_page_phys + mem::MemoryVirtualBase);
+		sPage_Manager.Free_Page(stack_page_phys + mem::MemoryVirtualBase);
+		sKernelMem.Free(procnode->task);
+		sKernelMem.Free(procnode);
+		return Invalid_PID;
+	}
 
-    // nastavime ulozene TTBR0 procesu - tady musi byt fyzicka adresa, proto odecitame bazi (vsechny fyzicke adresy jsou v kernelovem modu mapovany na "0xC0000000 + offset")
-    task->cpu_context.ttbr0 = (reinterpret_cast<unsigned long>(pt) - mem::MemoryVirtualBase)
-        | TTBR_Flags::Inner_Cacheable
-        | TTBR_Flags::Shared;
+	// nastavime PC procesu na vstupni bod programu, ktery jsme nacetli z ELF souboru
+	task->cpu_context.lr = elf_pc;
 
-    for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
-        task->opened_files[i] = nullptr;
-    }
+	// nastavime ulozene TTBR0 procesu - tady musi byt fyzicka adresa, proto odecitame bazi (vsechny fyzicke adresy jsou
+	// v kernelovem modu mapovany na "0xC0000000 + offset")
+	task->cpu_context.ttbr0 = (reinterpret_cast<unsigned long>(pt) - mem::MemoryVirtualBase) |
+							  TTBR_Flags::Inner_Cacheable | TTBR_Flags::Shared;
 
-    return task->pid;
+	for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
+		task->opened_files[i] = nullptr;
+	}
+
+	return task->pid;
 }
 
 void CProcess_Manager::Schedule() {
 
-    // projdeme vsechny uspane (sleep) procesy, zda je na case je vzbudit
-    {
-        CProcess_List_Node* node = mProcess_List_Head;
-        while (node) {
-            if (node->task->state == NTask_State::Interruptable_Sleep) {
-                if (node->task->sleep_timer != Indefinite && node->task->sleep_timer <= sTimer.Get_Tick_Count()) {
-                    Notify_Process(node->task);
-                }
-            }
+	// projdeme vsechny uspane (sleep) procesy, zda je na case je vzbudit
+	{
+		CProcess_List_Node* node = mProcess_List_Head;
+		while (node) {
+			if (node->task->state == NTask_State::Interruptable_Sleep) {
+				if (node->task->sleep_timer != Indefinite && node->task->sleep_timer <= sTimer.Get_Tick_Count()) {
+					Notify_Process(node->task);
+				}
+			}
 
-            node = node->next;
-        }
-    }
+			node = node->next;
+		}
+	}
 
-    // invokujeme skutecny planovac
-    CProcess_List_Node* next = (this->*mSchedule_Fnc)();
-    if (!next) {
-        return;
-    }
+	// invokujeme skutecny planovac
+	CProcess_List_Node* next = (this->*mSchedule_Fnc)();
+	if (!next) {
+		return;
+	}
 
-    // tady bychom jeste meli osetrit nejakou hranicni situaci, kdy by nebylo co naplanovat - to se sice nesmi stat a byla by to chyba programatora kernelu,
-    // ale kdyby k tomu doslo, obtizne by se to diagnostikovalo
+	// tady bychom jeste meli osetrit nejakou hranicni situaci, kdy by nebylo co naplanovat - to se sice nesmi stat a
+	// byla by to chyba programatora kernelu, ale kdyby k tomu doslo, obtizne by se to diagnostikovalo
 
-    // planovac usoudil, ze ma byt naplanovany proces, ktery zrovna ma CPU pro sebe - nemusime nic menit
-    if (next == mCurrent_Task_Node) {
-        return;
-    }
+	// planovac usoudil, ze ma byt naplanovany proces, ktery zrovna ma CPU pro sebe - nemusime nic menit
+	if (next == mCurrent_Task_Node) {
+		return;
+	}
 
-    Switch_To(next);
+	Switch_To(next);
 }
 
 void CProcess_Manager::Switch_To(CProcess_List_Node* node) {
-    // pokud je stavajici proces ve stavu Running (muze teoreticky byt jeste Blocked), vratime ho do stavu Runnable
-    // Blocked prehazovat nebudeme ze zjevnych duvodu
-    if (mCurrent_Task_Node->task->state == NTask_State::Running) {
-        mCurrent_Task_Node->task->state = NTask_State::Runnable;
-    }
+	// pokud je stavajici proces ve stavu Running (muze teoreticky byt jeste Blocked), vratime ho do stavu Runnable
+	// Blocked prehazovat nebudeme ze zjevnych duvodu
+	if (mCurrent_Task_Node->task->state == NTask_State::Running) {
+		mCurrent_Task_Node->task->state = NTask_State::Runnable;
+	}
 
-    // projistotu vynulujeme prideleny pocet casovych kvant
-    mCurrent_Task_Node->task->sched_counter = 0;
+	// projistotu vynulujeme prideleny pocet casovych kvant
+	mCurrent_Task_Node->task->sched_counter = 0;
 
-    TCPU_Context* old = &mCurrent_Task_Node->task->cpu_context;
-    bool is_first_time = (node->task->state == NTask_State::New);
+	TCPU_Context* old = &mCurrent_Task_Node->task->cpu_context;
+	bool is_first_time = (node->task->state == NTask_State::New);
 
-    // prehodime na novy proces, pridelime casova kvanta a nastavime proces do stavu Running
-    mCurrent_Task_Node = node;
-    mCurrent_Task_Node->task->sched_counter = mCurrent_Task_Node->task->sched_static_priority;
-    mCurrent_Task_Node->task->state = NTask_State::Running;
+	// prehodime na novy proces, pridelime casova kvanta a nastavime proces do stavu Running
+	mCurrent_Task_Node = node;
+	mCurrent_Task_Node->task->sched_counter = mCurrent_Task_Node->task->sched_static_priority;
+	mCurrent_Task_Node->task->state = NTask_State::Running;
 
-    // pokud je to poprve, co je proces planovany, musime to vzit jeste pres malou odbocku ("bootstrap")
-    if (is_first_time) {
-        context_switch_first(&node->task->cpu_context, old);
-    } else {
-        context_switch(&node->task->cpu_context, old);
-    }
+	// pokud je to poprve, co je proces planovany, musime to vzit jeste pres malou odbocku ("bootstrap")
+	if (is_first_time) {
+		context_switch_first(&node->task->cpu_context, old);
+	}
+	else {
+		context_switch(&node->task->cpu_context, old);
+	}
 }
 
 uint32_t CProcess_Manager::Map_File_To_Current(IFile* file) {
-    // TODO: zamek
+	// TODO: zamek
 
-    TTask_Struct* current = Get_Current_Process();
-    if (!current) {
-        return Invalid_Handle;
-    }
+	TTask_Struct* current = Get_Current_Process();
+	if (!current) {
+		return Invalid_Handle;
+	}
 
-    // najdeme volny slot, pokud je
-    for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
-        // volny slot - namapujeme soubor a vracime handle (index do tabulky)
-        if (current->opened_files[i] == nullptr) {
-            current->opened_files[i] = file;
-            return i;
-        }
-    }
+	// najdeme volny slot, pokud je
+	for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
+		// volny slot - namapujeme soubor a vracime handle (index do tabulky)
+		if (current->opened_files[i] == nullptr) {
+			current->opened_files[i] = file;
+			return i;
+		}
+	}
 
-    // nenasli jsme - vracime neplatny handle (vnejsi kod nejspis bude chtit soubor zase zavrit)
-    return Invalid_Handle;
+	// nenasli jsme - vracime neplatny handle (vnejsi kod nejspis bude chtit soubor zase zavrit)
+	return Invalid_Handle;
 }
 
 bool CProcess_Manager::Unmap_File_Current(uint32_t handle) {
-    TTask_Struct* current = Get_Current_Process();
-    if (!current || handle >= Max_Process_Opened_Files) {
-        return false;
-    }
+	TTask_Struct* current = Get_Current_Process();
+	if (!current || handle >= Max_Process_Opened_Files) {
+		return false;
+	}
 
-    if (!current->opened_files[handle]) {
-        return false;
-    }
+	if (!current->opened_files[handle]) {
+		return false;
+	}
 
-    current->opened_files[handle] = nullptr;
-    return true;
+	current->opened_files[handle] = nullptr;
+	return true;
 }
 
 void CProcess_Manager::Close_All_Files(TTask_Struct* task) {
-    if (!task) {
-        return;
-    }
+	if (!task) {
+		return;
+	}
 
-    for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
-        if (task->opened_files[i]) {
-            task->opened_files[i]->Close();
-            task->opened_files[i] = nullptr;
-        }
-    }
+	for (uint32_t i = 0; i < Max_Process_Opened_Files; i++) {
+		if (task->opened_files[i]) {
+			task->opened_files[i]->Close();
+			task->opened_files[i] = nullptr;
+		}
+	}
 }
 
-void CProcess_Manager::Handle_Process_SWI(NSWI_Process_Service svc_idx, uint32_t r0, uint32_t r1, uint32_t r2, TSWI_Result& target) {
+void CProcess_Manager::Handle_Process_SWI(NSWI_Process_Service svc_idx, uint32_t r0, uint32_t r1, uint32_t r2,
+										  TSWI_Result& target) {
 
-    // TODO: signalizace chyby
-    if (!mCurrent_Task_Node) {
-        return;
-    }
+	// TODO: signalizace chyby
+	if (!mCurrent_Task_Node) {
+		return;
+	}
 
-    switch (svc_idx) {
-        case NSWI_Process_Service::Get_PID:
-            target.r0 = mCurrent_Task_Node->task->pid;
-            break;
-        case NSWI_Process_Service::Terminate:
-            mCurrent_Task_Node->task->sched_counter = 1;
-            mCurrent_Task_Node->task->state = NTask_State::Zombie;
-            mCurrent_Task_Node->task->exit_code = r0;
-            Close_All_Files(mCurrent_Task_Node->task);
-            Schedule();
-            break;
-        case NSWI_Process_Service::Yield:
-            Schedule();
-            break;
-        case NSWI_Process_Service::Sleep:
-            mCurrent_Task_Node->task->sched_counter = 1;
-            mCurrent_Task_Node->task->state = NTask_State::Interruptable_Sleep;
-            mCurrent_Task_Node->task->notified_deadline = r1;
-            mCurrent_Task_Node->task->sleep_timer =  ( (r0 == Indefinite) ? r0 : sTimer.Get_Tick_Count() + r0 );
-            Schedule();
-            break;
-        case NSWI_Process_Service::Get_Sched_Info:
-            Get_Scheduler_Info(static_cast<NGet_Sched_Info_Type>(r0), reinterpret_cast<void*>(r1));
-            break;
-        case NSWI_Process_Service::Deadline: {
-            NDeadline_Subservice dtype = static_cast<NDeadline_Subservice>(r0);
-            uint32_t* r1ptr = reinterpret_cast<uint32_t*>(r1);
-            switch (dtype) {
-                case NDeadline_Subservice::Set_Relative:
-                    mCurrent_Task_Node->task->deadline = ((*r1ptr == Indefinite) ? Indefinite : (sTimer.Get_Tick_Count() + *r1ptr));
-                    mCurrent_Task_Node->task->notified_deadline = Indefinite;
-                    break;
-                case NDeadline_Subservice::Get_Remaining:
-                    // TODO: co kdybychom prosvihli deadline?
-                    *r1ptr = (mCurrent_Task_Node->task->deadline == Indefinite) ? Indefinite : mCurrent_Task_Node->task->deadline - sTimer.Get_Tick_Count();
-                    break;
-            }
-            break;
-        }
-    }
+	switch (svc_idx) {
+		case NSWI_Process_Service::Get_PID:
+			target.r0 = mCurrent_Task_Node->task->pid;
+			break;
+		case NSWI_Process_Service::Terminate:
+			mCurrent_Task_Node->task->sched_counter = 1;
+			mCurrent_Task_Node->task->state = NTask_State::Zombie;
+			mCurrent_Task_Node->task->exit_code = r0;
+			Close_All_Files(mCurrent_Task_Node->task);
+
+#if SLIP_DIAGNOSTICS_ENABLED
+			// The abort handlers terminate with exit code 64. Render the last SLIP
+			// transmit stage as a row of bars: each bar is one completed stage.
+			// A single bar at the far right means the crash was before Send_To().
+			if (r0 == 64)
+				Draw_Slip_Abort_Stage();
+#endif // SLIP_DIAGNOSTICS_ENABLED
+
+			Schedule();
+			break;
+		case NSWI_Process_Service::Yield:
+			Schedule();
+			break;
+		case NSWI_Process_Service::Sleep:
+			mCurrent_Task_Node->task->sched_counter = 1;
+			mCurrent_Task_Node->task->state = NTask_State::Interruptable_Sleep;
+			mCurrent_Task_Node->task->notified_deadline = r1;
+			mCurrent_Task_Node->task->sleep_timer = ((r0 == Indefinite) ? r0 : sTimer.Get_Tick_Count() + r0);
+			Schedule();
+			break;
+		case NSWI_Process_Service::Get_Sched_Info:
+			Get_Scheduler_Info(static_cast<NGet_Sched_Info_Type>(r0), reinterpret_cast<void*>(r1));
+			break;
+		case NSWI_Process_Service::Deadline: {
+			NDeadline_Subservice dtype = static_cast<NDeadline_Subservice>(r0);
+			uint32_t* r1ptr = reinterpret_cast<uint32_t*>(r1);
+			switch (dtype) {
+				case NDeadline_Subservice::Set_Relative:
+					mCurrent_Task_Node->task->deadline =
+						((*r1ptr == Indefinite) ? Indefinite : (sTimer.Get_Tick_Count() + *r1ptr));
+					mCurrent_Task_Node->task->notified_deadline = Indefinite;
+					break;
+				case NDeadline_Subservice::Get_Remaining:
+					// TODO: co kdybychom prosvihli deadline?
+					*r1ptr = (mCurrent_Task_Node->task->deadline == Indefinite)
+								 ? Indefinite
+								 : mCurrent_Task_Node->task->deadline - sTimer.Get_Tick_Count();
+					break;
+			}
+			break;
+		}
+	}
 }
 
-void CProcess_Manager::Handle_Filesystem_SWI(NSWI_Filesystem_Service svc_idx, uint32_t r0, uint32_t r1, uint32_t r2, TSWI_Result& target) {
+void CProcess_Manager::Handle_Filesystem_SWI(NSWI_Filesystem_Service svc_idx, uint32_t r0, uint32_t r1, uint32_t r2,
+											 TSWI_Result& target) {
 
-    // TODO: signalizace chyby
-    if (!mCurrent_Task_Node) {
-        return;
-    }
+	// TODO: signalizace chyby
+	if (!mCurrent_Task_Node) {
+		return;
+	}
 
-    switch (svc_idx) {
-        case NSWI_Filesystem_Service::Open: {
-            target.r0 = Invalid_Handle;
+	switch (svc_idx) {
+		case NSWI_Filesystem_Service::Open: {
+			target.r0 = Invalid_Handle;
 
-            IFile* f = sFilesystem.Open(reinterpret_cast<const char*>(r0), static_cast<NFile_Open_Mode>(r1));
-            if (!f) {
-                return;
-            }
+			IFile* f = sFilesystem.Open(reinterpret_cast<const char*>(r0), static_cast<NFile_Open_Mode>(r1));
+			if (!f) {
+				return;
+			}
 
-            target.r0 = Map_File_To_Current(f);
+			target.r0 = Map_File_To_Current(f);
 
-            // nepodarilo se namapovat, napr. proto, ze jsme dosahli limitu otevrenych souboru
-            if (target.r0 == Invalid_Handle) {
-                f->Close();
-                delete f;
-            }
-            break;
-        }
-        case NSWI_Filesystem_Service::Read: {
-            target.r0 = 0;
+			// nepodarilo se namapovat, napr. proto, ze jsme dosahli limitu otevrenych souboru
+			if (target.r0 == Invalid_Handle) {
+				f->Close();
+				delete f;
+			}
+			break;
+		}
+		case NSWI_Filesystem_Service::Read: {
+			target.r0 = 0;
 
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Read(reinterpret_cast<char*>(r1), r2);
-            break;
-        }
-        case NSWI_Filesystem_Service::Write: {
-            target.r0 = 0;
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Read(reinterpret_cast<char*>(r1), r2);
+			break;
+		}
+		case NSWI_Filesystem_Service::Write: {
+			target.r0 = 0;
 
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Write(reinterpret_cast<const char*>(r1), r2);
-            break;
-        }
-        case NSWI_Filesystem_Service::Close: {
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Write(reinterpret_cast<const char*>(r1), r2);
+			break;
+		}
+		case NSWI_Filesystem_Service::Close: {
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Close();
-            Unmap_File_Current(r0);
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Close();
+			Unmap_File_Current(r0);
 
-            break;
-        }
-        case NSWI_Filesystem_Service::IOCtl: {
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			break;
+		}
+		case NSWI_Filesystem_Service::IOCtl: {
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->IOCtl(static_cast<NIOCtl_Operation>(r1), reinterpret_cast<void*>(r2));
-            break;
-        }
-        case NSWI_Filesystem_Service::Notify: {
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->IOCtl(static_cast<NIOCtl_Operation>(r1),
+																		  reinterpret_cast<void*>(r2));
+			break;
+		}
+		case NSWI_Filesystem_Service::Notify: {
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Notify(r1);
-            break;
-        }
-        case NSWI_Filesystem_Service::Wait: {
-            if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
-                return;
-            }
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Notify(r1);
+			break;
+		}
+		case NSWI_Filesystem_Service::Wait: {
+			if (r0 > Max_Process_Opened_Files || !mCurrent_Task_Node->task->opened_files[r0]) {
+				return;
+			}
 
-            mCurrent_Task_Node->task->notified_deadline = r2;
+			mCurrent_Task_Node->task->notified_deadline = r2;
 
-            // nastavme deadline, kdyby Wait nahodou neblokoval
-            if (r2 != Deadline_Unchanged) {
-                mCurrent_Task_Node->task->deadline = r2;
-            }
+			// nastavme deadline, kdyby Wait nahodou neblokoval
+			if (r2 != Deadline_Unchanged) {
+				mCurrent_Task_Node->task->deadline = r2;
+			}
 
-            target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Wait(r1);
+			target.r0 = mCurrent_Task_Node->task->opened_files[r0]->Wait(r1);
 
-            // v tento moment uz lze "budouci" deadline vymazat, uz je nastavena ve skutecne deadline bud shora nebo z notify kodu
-            mCurrent_Task_Node->task->notified_deadline = Deadline_Unchanged;
-            break;
-        }
-        case NSWI_Filesystem_Service::WaitAll:
-        {
-            Handle_WaitAll_SWI(r0, r1, r2, target);
-            break;
-        }
-    }
+			// v tento moment uz lze "budouci" deadline vymazat, uz je nastavena ve skutecne deadline bud shora nebo z
+			// notify kodu
+			mCurrent_Task_Node->task->notified_deadline = Deadline_Unchanged;
+			break;
+		}
+		case NSWI_Filesystem_Service::WaitAll: {
+			Handle_WaitAll_SWI(r0, r1, r2, target);
+			break;
+		}
+	}
 }
 
-void CProcess_Manager::Handle_WaitAll_SWI(uint32_t r0, uint32_t r1, uint32_t r2, TSWI_Result &target)
-{
-    target.r0 = Invalid_Handle;
+void CProcess_Manager::Handle_WaitAll_SWI(uint32_t r0, uint32_t r1, uint32_t r2, TSWI_Result& target) {
+	target.r0 = Invalid_Handle;
 
-    uint32_t *handles = reinterpret_cast<uint32_t *>(r0);
-    uint32_t handle_count = r1;
+	uint32_t* handles = reinterpret_cast<uint32_t*>(r0);
+	uint32_t handle_count = r1;
 
-    if (handle_count == 0 || handles == nullptr) {
-        return;
-    }
+	if (handle_count == 0 || handles == nullptr) {
+		return;
+	}
 
-    TTask_Struct *task = mCurrent_Task_Node->task;
+	TTask_Struct* task = mCurrent_Task_Node->task;
 
-    for (uint32_t i = 0; i < handle_count; i++) {
-        if (handles[i] >= Max_Process_Opened_Files || !task->opened_files[handles[i]]) {
-            return;
-        }
-    }
+	for (uint32_t i = 0; i < handle_count; i++) {
+		if (handles[i] >= Max_Process_Opened_Files || !task->opened_files[handles[i]]) {
+			return;
+		}
+	}
 
-    // nastaveni deadline, kdyby nahodou nejaky soubor už byl ready
-    task->notified_deadline = r2;
-    if (r2 != Deadline_Unchanged) {
-        task->deadline = r2;
-    }
+	// nastaveni deadline, kdyby nahodou nejaky soubor už byl ready
+	task->notified_deadline = r2;
+	if (r2 != Deadline_Unchanged) {
+		task->deadline = r2;
+	}
 
-    // nejprve zkusime, zda neni nektery ze souboru jiz pripraven - pokud ano, vratime hned jeho handle a nebudeme blokovat process
-    for (uint32_t i = 0; i < handle_count; i++) {
-        if (task->opened_files[handles[i]]->Try_Wait_All_Reserve(1)) {
-            target.r0 = handles[i];
-            task->multi_wait_ready_fd = handles[i];
-            return;
-        }
-    }
+	// nejprve zkusime, zda neni nektery ze souboru jiz pripraven - pokud ano, vratime hned jeho handle a nebudeme
+	// blokovat process
+	for (uint32_t i = 0; i < handle_count; i++) {
+		if (task->opened_files[handles[i]]->Try_Wait_All_Reserve(1)) {
+			target.r0 = handles[i];
+			task->multi_wait_ready_fd = handles[i];
+			return;
+		}
+	}
 
-    // Pokud dosud nebyl zadny soubor pripraven, aktualni process se ke vsem souborum zaregistruje do seznamu cekajicich procesu, a proces se zablokuje
-    task->is_multi_file_wait = true;
-    task->multi_wait_ready_fd = Invalid_Handle;
-    task->multi_wait_fd_bitmap = 0;
+	// Pokud dosud nebyl zadny soubor pripraven, aktualni process se ke vsem souborum zaregistruje do seznamu cekajicich
+	// procesu, a proces se zablokuje
+	task->is_multi_file_wait = true;
+	task->multi_wait_ready_fd = Invalid_Handle;
+	task->multi_wait_fd_bitmap = 0;
 
-    for (uint32_t i = 0; i < handle_count; i++) {
-        task->multi_wait_fd_bitmap |= (1 << handles[i]);
-        task->opened_files[handles[i]]->Wait_Enqueue_Current();
-    }
+	for (uint32_t i = 0; i < handle_count; i++) {
+		task->multi_wait_fd_bitmap |= (1 << handles[i]);
+		task->opened_files[handles[i]]->Wait_Enqueue_Current();
+	}
 
-    bool file_ready = false;
-    while (!file_ready) {
-        Block_Current_Process();
+	bool file_ready = false;
+	while (!file_ready) {
+		Block_Current_Process();
 
-        // pokusime se po probuzeni ziskat resource od probouzejiciho souboru, a pokud se to povede, smycka skonci
-        if (task->multi_wait_ready_fd != Invalid_Handle && task->opened_files[task->multi_wait_ready_fd]->Wait_All_Acquire(1)) {
-            // do navratove hodnoty dame handle soubor ktery proces uspesne probudil
-            target.r0 = task->multi_wait_ready_fd;
-            file_ready = true;
+		// pokusime se po probuzeni ziskat resource od probouzejiciho souboru, a pokud se to povede, smycka skonci
+		if (task->multi_wait_ready_fd != Invalid_Handle &&
+			task->opened_files[task->multi_wait_ready_fd]->Wait_All_Acquire(1)) {
+			// do navratove hodnoty dame handle soubor ktery proces uspesne probudil
+			target.r0 = task->multi_wait_ready_fd;
+			file_ready = true;
 
-            // Dequeue ze vsech souboru, aby proces nebyl notifikovan znovu
-            for (uint32_t i = 0; i < handle_count; i++) {
-                task->opened_files[handles[i]]->Wait_Dequeue_Process(task->pid);
-            }
-        } else {
-            // resource jsme neziskali - mozna doslo k falesnemu probuzeni, nebo nas nekdo jiny probudil
-            task->multi_wait_ready_fd = Invalid_Handle;
-        }
-        //  pokud resource nebyl po probuzeni ziskan - zablokuj se znovu
-    }
+			// Dequeue ze vsech souboru, aby proces nebyl notifikovan znovu
+			for (uint32_t i = 0; i < handle_count; i++) {
+				task->opened_files[handles[i]]->Wait_Dequeue_Process(task->pid);
+			}
+		}
+		else {
+			// resource jsme neziskali - mozna doslo k falesnemu probuzeni, nebo nas nekdo jiny probudil
+			task->multi_wait_ready_fd = Invalid_Handle;
+		}
+		//  pokud resource nebyl po probuzeni ziskan - zablokuj se znovu
+	}
 
-    // cleanup
-    task->is_multi_file_wait = false;
-    task->multi_wait_fd_bitmap = 0;
+	// cleanup
+	task->is_multi_file_wait = false;
+	task->multi_wait_fd_bitmap = 0;
 
-    // v tento moment uz lze "budouci" deadline vymazat, uz je nastavena ve skutecne deadline bud shora nebo z notify kodu
-    task->notified_deadline = Deadline_Unchanged;
+	// v tento moment uz lze "budouci" deadline vymazat, uz je nastavena ve skutecne deadline bud shora nebo z notify
+	// kodu
+	task->notified_deadline = Deadline_Unchanged;
 }
 
 bool CProcess_Manager::Get_Scheduler_Info(NGet_Sched_Info_Type type, void* target) {
-    if (!target) {
-        return false;
-    }
+	if (!target) {
+		return false;
+	}
 
-    switch (type) {
-        case NGet_Sched_Info_Type::Active_Process_Count: {
-            CProcess_List_Node* node = mProcess_List_Head;
-            uint32_t procCnt = 0;
-            while (node) {
-                if (node->task->state == NTask_State::Running || node->task->state == NTask_State::Runnable) {
-                    procCnt++;
-                }
+	switch (type) {
+		case NGet_Sched_Info_Type::Active_Process_Count: {
+			CProcess_List_Node* node = mProcess_List_Head;
+			uint32_t procCnt = 0;
+			while (node) {
+				if (node->task->state == NTask_State::Running || node->task->state == NTask_State::Runnable) {
+					procCnt++;
+				}
 
-                node = node->next;
-            }
+				node = node->next;
+			}
 
-            *reinterpret_cast<uint32_t*>(target) = procCnt;
-            break;
-        }
-        case NGet_Sched_Info_Type::Tick_Count: {
-            *reinterpret_cast<uint32_t*>(target) = sTimer.Get_Tick_Count();
-            break;
-        }
-        case NGet_Sched_Info_Type::Process_Summary: {
-            CProcess_List_Node* node = mProcess_List_Head;
-            uint32_t procCnt = 0;
+			*reinterpret_cast<uint32_t*>(target) = procCnt;
+			break;
+		}
+		case NGet_Sched_Info_Type::Tick_Count: {
+			*reinterpret_cast<uint32_t*>(target) = sTimer.Get_Tick_Count();
+			break;
+		}
+		case NGet_Sched_Info_Type::Process_Summary: {
+			CProcess_List_Node* node = mProcess_List_Head;
+			uint32_t procCnt = 0;
 
-            CProcess_Summary_Info *sum = reinterpret_cast<CProcess_Summary_Info*>(target);
-            bzero(sum, sizeof(CProcess_Summary_Info));
+			CProcess_Summary_Info* sum = reinterpret_cast<CProcess_Summary_Info*>(target);
+			bzero(sum, sizeof(CProcess_Summary_Info));
 
-            while (node) {
-                switch (node->task->state) {
-                    case NTask_State::Running:
-                    case NTask_State::Runnable:
-                        sum->running++;
-                        break;
-                    case NTask_State::Blocked:
-                    case NTask_State::Interruptable_Sleep:
-                        sum->blocked++;
-                        break;
-                    case NTask_State::Zombie:
-                        sum->zombie++;
-                        break;
-                    default:
-                        break;
-                }
+			while (node) {
+				switch (node->task->state) {
+					case NTask_State::Running:
+					case NTask_State::Runnable:
+						sum->running++;
+						break;
+					case NTask_State::Blocked:
+					case NTask_State::Interruptable_Sleep:
+						sum->blocked++;
+						break;
+					case NTask_State::Zombie:
+						sum->zombie++;
+						break;
+					default:
+						break;
+				}
 
-                sum->total++;
-                node = node->next;
-            }
-            break;
-        }
-        default:
-            return false;
-    }
+				sum->total++;
+				node = node->next;
+			}
+			break;
+		}
+		default:
+			return false;
+	}
 
-    return true;
+	return true;
 }
 
 uint32_t CProcess_Manager::Get_Page_Count() {
-    CProcess_List_Node* node = mProcess_List_Head;
-    uint32_t c = 0;
-    while (node != nullptr) {
-        c += node->task->page_count;
-        node = node->next;
-    }
+	CProcess_List_Node* node = mProcess_List_Head;
+	uint32_t c = 0;
+	while (node != nullptr) {
+		c += node->task->page_count;
+		node = node->next;
+	}
 
-    return c;
+	return c;
 }
 
 uint32_t CProcess_Manager::Get_File_Count() {
-    CProcess_List_Node* node = mProcess_List_Head;
-    uint32_t c = 0;
-    while (node != nullptr) {
-        for (int i = 0; i < Max_Process_Opened_Files; i++) {
-            if (node->task->opened_files[i] != nullptr) c++;
-        }
-        node = node->next;
-    }
+	CProcess_List_Node* node = mProcess_List_Head;
+	uint32_t c = 0;
+	while (node != nullptr) {
+		for (int i = 0; i < Max_Process_Opened_Files; i++) {
+			if (node->task->opened_files[i] != nullptr)
+				c++;
+		}
+		node = node->next;
+	}
 
-    return c;
+	return c;
 }
