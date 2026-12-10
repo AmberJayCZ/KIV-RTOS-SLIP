@@ -3,9 +3,6 @@
 #include <drivers/slip_diag.h>
 #include <stdstring.h>
 
-constexpr auto _TB_SIZE = 16;
-char _addr_tb[_TB_SIZE];
-
 // ======================= Internal functions 1 =========================
 
 /**
@@ -17,28 +14,6 @@ char _addr_tb[_TB_SIZE];
  */
 uint16_t _rbo16(const uint16_t val) {
 	return static_cast<uint16_t>(((val & 0x00FF) << 8) | ((val >> 8) & 0x00FF));
-}
-
-uint32_t _rbo32(const uint32_t val) {
-	return ((val & 0x000000FF) << 24) | ((val & 0x0000FF00) << 8) | ((val & 0x00FF0000) >> 8) |
-		   ((val & 0xFF000000) >> 24);
-}
-
-void _rbo_buffer(uint8_t* data, const uint32_t size) {
-	if (!data || size < 2)
-		return;
-
-	uint32_t left = 0;
-	uint32_t right = size - 1;
-
-	while (left < right) {
-		uint8_t temp = data[left];
-		data[left] = data[right];
-		data[right] = temp;
-
-		left++;
-		right--;
-	}
 }
 
 // TODO: testing
@@ -79,176 +54,8 @@ TNetwork_Port HToN_Port(const TNetwork_Port port) {
 	return _rbo16(port);
 }
 
-TNetwork_Port NToH_Port(const TNetwork_Port port) {
-	return _rbo16(port);
-}
-
-void HToN_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip) {
-	if (addr._nbo)
-		return;
-
-	if (ip == NInternet_Protocol::V4) {
-		TIPv4_Address& a = reinterpret_cast<uint32_t&>(addr.raw_addr);
-		a = _rbo32(a);
-	}
-}
-
-void NToH_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip) {
-	if (!addr._nbo)
-		return;
-
-	if (ip == NInternet_Protocol::V4) {
-		TIPv4_Address& a = reinterpret_cast<uint32_t&>(addr.raw_addr);
-		a = _rbo32(a);
-	}
-}
-
-TIP_Address_Container AToN(const char* str, const NInternet_Protocol ip) {
-	TIP_Address_Container addr = Get_Addr_Container(ip);
-
-	if (!str)
-		return addr;
-
-	if (ip == NInternet_Protocol::V4) {
-		unsigned char octets[4];
-		int octet_index = 0;
-		int current_val = -1;
-		int digit_count = 0;
-		bool valid = true;
-
-		while (*str != '\0' && valid) {
-			char c = *str;
-
-			if (c >= '0' && c <= '9') {
-				// Disallow leading zeros for individual octets (e.g., "192.168.01.1" is invalid)
-				if (digit_count == 1 && current_val == 0) {
-					valid = false;
-				}
-
-				if (current_val == -1) {
-					current_val = 0;
-				}
-
-				current_val = current_val * 10 + (c - '0');
-
-				// Octet value must be between 0 and 255
-				if (current_val > 255) {
-					valid = false;
-				}
-
-				digit_count++;
-				// Maximum 3 digits per octet
-				if (digit_count > 3) {
-					valid = false;
-				}
-			}
-
-			else if (c == '.') {
-				// Must have at least one digit before a dot, and cannot exceed 3 dots
-				if (digit_count == 0 || octet_index >= 3) {
-					valid = false;
-				}
-
-				octets[octet_index++] = static_cast<unsigned char>(current_val);
-				current_val = -1;
-				digit_count = 0;
-			}
-
-			else {
-				// Any character other than digits or dots is invalid
-				valid = false;
-			}
-
-			str++;
-		}
-
-		// Must have exactly 4 octets (3 dots) and the final octet must terminate with digits
-		if (!valid || octet_index != 3 || digit_count == 0) {
-			// addr.raw_addr = reinterpret_cast<uint8_t*>(a);
-			*reinterpret_cast<uint32_t*>(addr.raw_addr) = IPv4_Address_None;
-			return addr;
-		}
-
-		octets[octet_index] = static_cast<unsigned char>(current_val);
-		auto ap = reinterpret_cast<unsigned char*>(addr.raw_addr);
-
-		for (auto i = 0; i <= 3; i++) {
-			ap[i] = octets[i];
-		}
-
-		addr._nbo = true;
-		return addr;
-	}
-
-	return addr;
-}
-
-char* NToA(const TIP_Address_Container& addr) {
-	memset(_addr_tb, 0, _TB_SIZE);
-
-	switch (addr._ip) {
-		case NInternet_Protocol::V4: {
-			auto idx = 0;
-
-			for (auto i = 0; i < 3; i++) {
-				itoa(addr.raw_addr[i], &_addr_tb[idx], 10);
-
-				while (_addr_tb[idx] != '\0')
-					idx++;
-
-				_addr_tb[idx] = '.';
-				idx++;
-			}
-
-			itoa(addr.raw_addr[3], &_addr_tb[idx], 10);
-
-			return _addr_tb;
-		}
-
-		default:
-			return _addr_tb;
-	}
-}
 
 // ======================= Internal functions 2 ================================
-
-uint32_t _get_header_length(const NInternet_Protocol ip) {
-	if (ip == NInternet_Protocol::V4)
-		return sizeof(TIPv4_Header);
-	return 0;
-}
-
-uint32_t _get_header_length(const NTransport_Protocol tp) {
-	if (tp == NTransport_Protocol::UDP)
-		return sizeof(TUDP_Header);
-	return 0;
-}
-
-uint32_t _get_address_length(const NInternet_Protocol ip) {
-	if (ip == NInternet_Protocol::V4)
-		return 4;
-	return 0;
-}
-
-// Gets payload length from TP header
-uint32_t _get_data_length(const char* h, const NTransport_Protocol tp) {
-	if (tp == NTransport_Protocol::UDP)
-		return NToH_Port(reinterpret_cast<const TUDP_Header*>(h)->Length) - sizeof(TUDP_Header);
-	return 0;
-}
-
-// Selects address parsing function based on IP version
-bool _parse_addr_str(const char* str, const NInternet_Protocol ip, TIP_Address_Container& addr) {
-	switch (ip) {
-		case NInternet_Protocol::V4: {
-			addr = AToN(str, NInternet_Protocol::V4);
-			return true;
-		}
-
-		default:
-			return false;
-	}
-}
 
 // Parses address from bytes in NBO
 bool _parse_addr_bytes(const void* bytes, const NInternet_Protocol ip, TIP_Address_Container& addr) {
@@ -686,18 +493,6 @@ bool CINet_Socket_Provider::Unregister_Socket(CINet_Socket* socket_addr) {
 	}
 
 	spinlock_unlock(&provider_mtx);
-	return false;
-}
-
-bool CINet_Socket_Provider::Contains(const CINet_Socket* socket) const {
-	if (!socket)
-		return false;
-
-	for (const auto sock : bound) {
-		if (sock == socket)
-			return true;
-	}
-
 	return false;
 }
 

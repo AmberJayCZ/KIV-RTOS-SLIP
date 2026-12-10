@@ -122,9 +122,6 @@ class CINet_Socket_Provider {
 	// Un-register socket_addr from provider. Returns false if socket_addr is not in provider
 	bool Unregister_Socket(CINet_Socket* socket_addr);
 
-	// Tests if socket is contained in provider
-	bool Contains(const CINet_Socket* socket) const;
-
 	// Gets socket by address and tp. Returns nullptr if socket not found in bound socket array
 	CINet_Socket* Get_Socket(const TIP_Address_Container& address, const NTransport_Protocol tp) const;
 };
