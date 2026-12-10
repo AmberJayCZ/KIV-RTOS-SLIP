@@ -1,0 +1,41 @@
+\documentclass[czech, kiv, sem, he, ftalph, pdf, viewonly, prn]{fasthesis}
+
+\lstset{style=FASThesisLstStyle, numberblanklines=false,
+tabsize=2, keywordstyle=\color{MidnightBlue}}
+
+\authors{%
+	{Sebastián,Hájek,Bc.,},%
+	{Matěj,Bartička,Bc.,}%
+}
+\title{IPv4 přes SLIP/UART}
+
+\auxfrontmattercontent{
+	\section*{Prohášení o užití umělé inteligence} %
+	Během přípravy této práce byl použit \product{DeepSeek} ke kontrole
+	textu, generování některých částí kódu (zejména pro diagnostiku
+	chyb) a pro napsání skriptů pro automatickou verifikaci.
+}
+
+\begin{document}
+\frontpages[tm]
+
+\tableofcontents
+
+\include{chapters/zadani}
+\include{chapters/architektura}
+\include{chapters/slipfs}
+\include{chapters/inet}
+
+\appendix
+
+\include{chapters/task}
+
+\include{chapters/verifikace}
+
+\backmatter
+
+\printbibliography
+
+\backpage
+
+\end{document}

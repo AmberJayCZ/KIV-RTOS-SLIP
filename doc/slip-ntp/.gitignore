@@ -1,0 +1,17 @@
+**.aux
+**.**-SAVE-ERROR
+**.bbl
+**.bcf
+**.blg
+**.dvi
+**.fdb_latexmk
+**.fls
+**.log
+**.out
+**.run.xml
+**.toc
+**.pdf
+**.nav
+**.snm
+**.vrb
+!img/**.pdf
