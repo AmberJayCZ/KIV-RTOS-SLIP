@@ -59,6 +59,14 @@ class CSLIP_Socket : public CINet_Socket {
 	 */
 	void Discard_Queue();
 
+	/**
+	 * \brief Discards at most count bytes from the socket receive queue.
+	 * \param count Number of bytes to remove.
+	 * \remark Used to skip just the rest of a rejected frame while keeping any
+	 * following frames intact.
+	 */
+	void Discard_Bytes(uint32_t count);
+
 	// IFile implementation - all methods for future reference
 
 	// uint32_t Read(char* buffer, uint32_t num) override;

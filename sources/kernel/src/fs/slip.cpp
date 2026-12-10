@@ -295,7 +295,9 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 
 	if (in_ip != NInternet_Protocol::V4 || in_tp != NTransport_Protocol::UDP || iph_len != sizeof(TIPv4_Header) ||
 		ip_total_len < iph_len + sizeof(TUDP_Header)) {
-		Discard_Queue(); // Rejected frame - discard the pending bytes
+		// Only the rest of this frame is discarded, not every queued frame.
+		const uint32_t body = (ip_total_len > sizeof(ip_header)) ? ip_total_len - sizeof(ip_header) : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
@@ -308,12 +310,15 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	uint32_t tph_len = 0;
 	uint32_t udp_total_len = 0;
 	if (!_parse_tp_header(tp_header, in_tp, in_src, in_dst, tph_len, udp_total_len)) {
-		Discard_Queue(); // Malformed frame - discard the pending bytes
+		const uint32_t body = (ip_total_len > sizeof(ip_header)) ? ip_total_len - sizeof(ip_header) : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
 	if (tph_len != sizeof(TUDP_Header) || udp_total_len != ip_total_len - iph_len || udp_total_len < tph_len) {
-		Discard_Queue(); // Rejected frame - discard the pending bytes
+		const uint32_t consumed = sizeof(ip_header) + sizeof(tp_header);
+		const uint32_t body = (ip_total_len > consumed) ? ip_total_len - consumed : 0;
+		Discard_Bytes(body);
 		return 0;
 	}
 
@@ -322,19 +327,9 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	// Compare_Incoming_Source already validates the connected remote endpoint.
 	// The caller's addr is an output parameter filled in below.
 	const auto src_match = Compare_Incoming_Source(in_src);
-	char discard_buff[32];
 
 	if (!headers_valid || !src_match) {
-		for (uint32_t discarded = 0; discarded < payload_len;) {
-			const auto chunk =
-				(payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
-			const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
-			if (removed == 0)
-				break;
-
-			discarded += removed;
-		}
-
+		Discard_Bytes(payload_len);
 		return 0;
 	}
 
@@ -343,16 +338,7 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	if (recv_buff.Multi_Remove(buff, copy_len) != copy_len)
 		return 0;
 
-	for (uint32_t discarded = copy_len; discarded < payload_len;) {
-		const auto chunk =
-			(payload_len - discarded > sizeof(discard_buff)) ? sizeof(discard_buff) : payload_len - discarded;
-		const auto removed = recv_buff.Multi_Remove(discard_buff, chunk);
-		if (removed == 0)
-			break;
-
-		discarded += removed;
-	}
-
+	Discard_Bytes(payload_len - copy_len);
 	return copy_len;
 }
 
@@ -365,15 +351,19 @@ uint32_t CSLIP_Socket::Buffer_Write(const char* buff, const uint32_t num) {
 }
 
 void CSLIP_Socket::Discard_Queue() {
-	char discard_buff[32];
-	uint32_t discarded = 0;
+	Discard_Bytes(recv_buff.Count());
+}
 
-	while (true) {
-		const auto removed = recv_buff.Multi_Remove(discard_buff, sizeof(discard_buff));
+void CSLIP_Socket::Discard_Bytes(uint32_t count) {
+	char discard_buff[32];
+
+	while (count > 0) {
+		const uint32_t chunk = (count > sizeof(discard_buff)) ? sizeof(discard_buff) : count;
+		const uint32_t removed = recv_buff.Multi_Remove(discard_buff, chunk);
 		if (removed == 0)
 			break;
 
-		discarded += removed;
+		count -= removed;
 	}
 }
 
