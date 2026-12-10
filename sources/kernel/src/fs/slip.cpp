@@ -658,89 +658,10 @@ void CSLIP_Driver::On_Register() {
 #endif // SLIP_DIAGNOSTICS_ENABLED
 }
 
-IFile* CSLIP_Driver::Open_File(const char* path, NFile_Open_Mode mode) {
-	uint32_t end = 0;
-	NInternet_Protocol ipv = NInternet_Protocol::V4;
-	NTransport_Protocol tpv = NTransport_Protocol::UDP;
-	TIP_Address_Container local;
-	TIP_Address_Container remote;
-	bool parsed_protocols = false;
-	bool parsed_locals = false;
-	bool parsed_remotes = false;
-	bool tmp = false;
-
-	// Parse protocols
-	if (path[end] != '\0') {
-		tmp = Parse_IP(path, end, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_TP(&path[end + 1], end, tpv);
-
-		if (!tmp)
-			return nullptr;
-
-		parsed_protocols = true;
-	}
-
-	// Parse local endpoint
-	if (parsed_protocols && path[end] != '\0') {
-		tmp = Parse_Addr(path, end, local, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_Port(&path[end + 1], end, local);
-
-		if (!tmp)
-			return nullptr;
-
-		local.port = HToN_Port(local.port);
-		parsed_locals = true;
-	}
-
-	// Parse remote endpoint
-	if (parsed_locals && path[end] != '\0') {
-		tmp = Parse_Addr(path, end, remote, ipv);
-
-		// If parsing failed or end was reached, signal error
-		if (!tmp || !path[end])
-			return nullptr;
-
-		tmp = Parse_Port(&path[end + 1], end, remote);
-
-		if (!tmp)
-			return nullptr;
-
-		remote.port = HToN_Port(remote.port);
-		parsed_remotes = true;
-	}
-
-	CSLIP_Socket* socket = new CSLIP_Socket(mode);
-	tmp = true;
-
-	if (parsed_protocols) {
-		tmp = socket->Configure(ipv, tpv) == NINet_Socket_Errors::OK;
-	}
-
-	if (tmp && parsed_locals) {
-		tmp = socket->Bind(local) == NINet_Socket_Errors::OK;
-	}
-
-	if (tmp && parsed_remotes) {
-		tmp = socket->Connect(remote) == NINet_Socket_Errors::OK;
-	}
-
-	if (!tmp) {
-		socket->Close();
-		delete socket;
-		return nullptr;
-	}
-
-	return socket;
+IFile* CSLIP_Driver::Open_File(const char*, NFile_Open_Mode mode) {
+	// Socket parameters are always configured through IOCtl(Set_Params); the
+	// old textual DEV:slip/<protocol>/<endpoint> path syntax is gone.
+	return new CSLIP_Socket(mode);
 }
 
 CSLIP_Driver fsSLIP_Driver {};

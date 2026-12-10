@@ -80,7 +80,7 @@ class CSLIP_Socket : public CINet_Socket {
 	 * \param dir Requested IOCtl operation.
 	 * \param ctlptr Pointer to a TSLIP_Socket_Config structure.
 	 * \return True when all requested configuration steps succeeded.
-	 * \remark This is the minimal configuration path for the NTP client; it avoids the unfinished DEV:slip path parser.
+	 * \remark This is the only way to configure a SLIP socket; DEV:slip itself carries no endpoint parameters.
 	 */
 	bool IOCtl(NIOCtl_Operation dir, void* ctlptr) override;
 
