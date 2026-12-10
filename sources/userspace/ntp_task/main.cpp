@@ -169,9 +169,28 @@ void Show_Status(COLED_Display& display, const char* first, const char* second) 
 	// Do not Clear() here: Clear() flips an empty buffer to the panel, so the
 	// display goes black between that flip and the flip that draws the text.
 	// With several diagnostics in a row this looks like a dead/blank screen.
-	display.Put_String(0, OLED_DATE_LINE, first);
-	if (second)
-		display.Put_String(0, OLED_STATUS_LINE, second);
+	// Instead draw fixed-width lines so a shorter message also erases the tail
+	// left over from a longer previous one.
+	constexpr uint32_t LINE_CHARS = 21;
+	char first_line[LINE_CHARS + 1];
+	char second_line[LINE_CHARS + 1];
+
+	auto pad_line = [](char* dst, const char* src) {
+		uint32_t i = 0;
+		if (src) {
+			for (; src[i] != '\0' && i < LINE_CHARS; i++)
+				dst[i] = src[i];
+		}
+		for (; i < LINE_CHARS; i++)
+			dst[i] = ' ';
+		dst[LINE_CHARS] = '\0';
+	};
+
+	pad_line(first_line, first);
+	pad_line(second_line, second);
+
+	display.Put_String(0, OLED_DATE_LINE, first_line);
+	display.Put_String(0, OLED_STATUS_LINE, second_line);
 
 	display.Flip();
 }
