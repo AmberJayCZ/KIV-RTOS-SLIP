@@ -1,10 +1,7 @@
 #include <drivers/inet.h>
-#include <fs/drivers/inet_fs.h>
 #include <drivers/slip_diag.h>
+#include <fs/drivers/inet_fs.h>
 #include <stdstring.h>
-
-constexpr auto _TB_SIZE = 16;
-char _addr_tb[_TB_SIZE];
 
 // ======================= Internal functions 1 =========================
 
@@ -12,33 +9,11 @@ char _addr_tb[_TB_SIZE];
  * \brief Swaps the byte order of a 16-bit value.
  * \param val Value in host or network byte order.
  * \return Value with swapped bytes.
- * \remark The swap must exchange the two bytes of the value, i.e. mask the low byte before shifting it into the high
- * position.
+ * \remark The swap must exchange the two bytes of the value, i.e. mask the low
+ * byte before shifting it into the high position.
  */
 uint16_t _rbo16(const uint16_t val) {
 	return static_cast<uint16_t>(((val & 0x00FF) << 8) | ((val >> 8) & 0x00FF));
-}
-
-uint32_t _rbo32(const uint32_t val) {
-	return ((val & 0x000000FF) << 24) | ((val & 0x0000FF00) << 8) | ((val & 0x00FF0000) >> 8) |
-		   ((val & 0xFF000000) >> 24);
-}
-
-void _rbo_buffer(uint8_t* data, const uint32_t size) {
-	if (!data || size < 2)
-		return;
-
-	uint32_t left = 0;
-	uint32_t right = size - 1;
-
-	while (left < right) {
-		uint8_t temp = data[left];
-		data[left] = data[right];
-		data[right] = temp;
-
-		left++;
-		right--;
-	}
 }
 
 // TODO: testing
@@ -79,176 +54,7 @@ TNetwork_Port HToN_Port(const TNetwork_Port port) {
 	return _rbo16(port);
 }
 
-TNetwork_Port NToH_Port(const TNetwork_Port port) {
-	return _rbo16(port);
-}
-
-void HToN_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip) {
-	if (addr._nbo)
-		return;
-
-	if (ip == NInternet_Protocol::V4) {
-		TIPv4_Address& a = reinterpret_cast<uint32_t&>(addr.raw_addr);
-		a = _rbo32(a);
-	}
-}
-
-void NToH_Addr(TIP_Address_Container& addr, const NInternet_Protocol ip) {
-	if (!addr._nbo)
-		return;
-
-	if (ip == NInternet_Protocol::V4) {
-		TIPv4_Address& a = reinterpret_cast<uint32_t&>(addr.raw_addr);
-		a = _rbo32(a);
-	}
-}
-
-TIP_Address_Container AToN(const char* str, const NInternet_Protocol ip) {
-	TIP_Address_Container addr = Get_Addr_Container(ip);
-
-	if (!str)
-		return addr;
-
-	if (ip == NInternet_Protocol::V4) {
-		unsigned char octets[4];
-		int octet_index = 0;
-		int current_val = -1;
-		int digit_count = 0;
-		bool valid = true;
-
-		while (*str != '\0' && valid) {
-			char c = *str;
-
-			if (c >= '0' && c <= '9') {
-				// Disallow leading zeros for individual octets (e.g., "192.168.01.1" is invalid)
-				if (digit_count == 1 && current_val == 0) {
-					valid = false;
-				}
-
-				if (current_val == -1) {
-					current_val = 0;
-				}
-
-				current_val = current_val * 10 + (c - '0');
-
-				// Octet value must be between 0 and 255
-				if (current_val > 255) {
-					valid = false;
-				}
-
-				digit_count++;
-				// Maximum 3 digits per octet
-				if (digit_count > 3) {
-					valid = false;
-				}
-			}
-
-			else if (c == '.') {
-				// Must have at least one digit before a dot, and cannot exceed 3 dots
-				if (digit_count == 0 || octet_index >= 3) {
-					valid = false;
-				}
-
-				octets[octet_index++] = static_cast<unsigned char>(current_val);
-				current_val = -1;
-				digit_count = 0;
-			}
-
-			else {
-				// Any character other than digits or dots is invalid
-				valid = false;
-			}
-
-			str++;
-		}
-
-		// Must have exactly 4 octets (3 dots) and the final octet must terminate with digits
-		if (!valid || octet_index != 3 || digit_count == 0) {
-			// addr.raw_addr = reinterpret_cast<uint8_t*>(a);
-			*reinterpret_cast<uint32_t*>(addr.raw_addr) = IPv4_Address_None;
-			return addr;
-		}
-
-		octets[octet_index] = static_cast<unsigned char>(current_val);
-		auto ap = reinterpret_cast<unsigned char*>(addr.raw_addr);
-
-		for (auto i = 0; i <= 3; i++) {
-			ap[i] = octets[i];
-		}
-
-		addr._nbo = true;
-		return addr;
-	}
-
-	return addr;
-}
-
-char* NToA(const TIP_Address_Container& addr) {
-	memset(_addr_tb, 0, _TB_SIZE);
-
-	switch (addr._ip) {
-		case NInternet_Protocol::V4: {
-			auto idx = 0;
-
-			for (auto i = 0; i < 3; i++) {
-				itoa(addr.raw_addr[i], &_addr_tb[idx], 10);
-
-				while (_addr_tb[idx] != '\0')
-					idx++;
-
-				_addr_tb[idx] = '.';
-				idx++;
-			}
-
-			itoa(addr.raw_addr[3], &_addr_tb[idx], 10);
-
-			return _addr_tb;
-		}
-
-		default:
-			return _addr_tb;
-	}
-}
-
 // ======================= Internal functions 2 ================================
-
-uint32_t _get_header_length(const NInternet_Protocol ip) {
-	if (ip == NInternet_Protocol::V4)
-		return sizeof(TIPv4_Header);
-	return 0;
-}
-
-uint32_t _get_header_length(const NTransport_Protocol tp) {
-	if (tp == NTransport_Protocol::UDP)
-		return sizeof(TUDP_Header);
-	return 0;
-}
-
-uint32_t _get_address_length(const NInternet_Protocol ip) {
-	if (ip == NInternet_Protocol::V4)
-		return 4;
-	return 0;
-}
-
-// Gets payload length from TP header
-uint32_t _get_data_length(const char* h, const NTransport_Protocol tp) {
-	if (tp == NTransport_Protocol::UDP)
-		return NToH_Port(reinterpret_cast<const TUDP_Header*>(h)->Length) - sizeof(TUDP_Header);
-	return 0;
-}
-
-// Selects address parsing function based on IP version
-bool _parse_addr_str(const char* str, const NInternet_Protocol ip, TIP_Address_Container& addr) {
-	switch (ip) {
-		case NInternet_Protocol::V4: {
-			addr = AToN(str, NInternet_Protocol::V4);
-			return true;
-		}
-
-		default:
-			return false;
-	}
-}
 
 // Parses address from bytes in NBO
 bool _parse_addr_bytes(const void* bytes, const NInternet_Protocol ip, TIP_Address_Container& addr) {
@@ -393,8 +199,12 @@ bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const 
 	for (uint32_t i = 0; i < UDP_HEADER_LEN; i += 2)
 		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(buff, UDP_OFFSET + i)));
 
-	for (uint32_t i = 0; i + 1 < message_length; i += 2)
+	uint32_t i = 0;
+	for (; i + 1 < message_length; i += 2)
 		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(message, i)));
+	// A trailing odd byte forms the high half of the final 16-bit word.
+	if (i < message_length)
+		sum = _calculate_1s_complement_sum(sum, static_cast<uint16_t>(static_cast<uint8_t>(message[i]) << 8));
 
 	uint16_t udp_checksum = static_cast<uint16_t>(~sum & 0xFFFF);
 	if (udp_checksum == 0)
@@ -424,7 +234,7 @@ uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport
 		return 0;
 	SLIP_STAGE(3);
 
-	// IPv4 header checksum is mandatory; UDP checksum stays zero by default.
+	// IPv4 header checksum is mandatory, UDP checksum stays zero by default.
 	if (!_calculate_header_checksums(buff, ip, tp, source, destination, message, message_length))
 		return 0;
 	SLIP_STAGE(4);
@@ -438,20 +248,23 @@ uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport
  * \param ip Internet protocol version.
  * \param iph_length IPv4 header length in bytes.
  * \param tp Transport protocol carried by the packet.
- * \return True when the IPv4 header is valid and the transport protocol is supported.
- * \remark UDP checksum verification is intentionally omitted to keep the minimal stack independent of the transported
- * payload.
+ * \return True when the IPv4 header is valid and the transport protocol is
+ * supported.
+ * \remark UDP checksum verification is intentionally omitted to keep the
+ * minimal stack independent of the transported payload.
  */
 bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, const uint32_t iph_length,
 							  const NTransport_Protocol tp) {
 	switch (ip) {
 		case NInternet_Protocol::V4: {
-			auto header = reinterpret_cast<const TIPv4_Header*>(headers);
+			// Read every word byte-wise so an unaligned frame cannot trigger an
+			// unaligned halfword load (the RX buffer is a plain char array).
 			uint16_t sum = 0;
-			auto header_arr = reinterpret_cast<const uint16_t*>(header);
 
-			for (auto i = 0; i < iph_length / 2; i++) { // IP checksum is calculated using 16b words
-				sum = _calculate_1s_complement_sum(sum, _rbo16(header_arr[i]));
+			for (uint32_t i = 0; i + 1 < iph_length; i += 2) {
+				const uint16_t word = static_cast<uint16_t>(static_cast<uint8_t>(headers[i])) |
+									  (static_cast<uint16_t>(static_cast<uint8_t>(headers[i + 1])) << 8);
+				sum = _calculate_1s_complement_sum(sum, _rbo16(word));
 			}
 
 			if (sum != 0xFFFF) // Sum should be all 1s
@@ -466,7 +279,8 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
-			// The UDP checksum is not verified, because the minimal stack validates only the IPv4 header checksum
+			// The UDP checksum is not verified, because the minimal stack validates
+			// only the IPv4 header checksum
 			return true;
 		}
 
@@ -479,16 +293,16 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 // Parses IP header
 bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp,
 					  TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& ihl, uint32_t& total_length) {
-	ip = static_cast<NInternet_Protocol>(reinterpret_cast<const TIP_Header_Pretext*>(header_start)->IPVersion);
+	const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
+	ip = static_cast<NInternet_Protocol>((bytes[0] >> 4) & 0x0F);
 
 	switch (ip) {
 		case NInternet_Protocol::V4: {
-			auto h = reinterpret_cast<const TIPv4_Header*>(header_start);
-			tp = static_cast<NTransport_Protocol>(h->DataProtocol);
-			_parse_addr_bytes(&h->SourceAddress, ip, src);
-			_parse_addr_bytes(&h->DestinationAddress, ip, dst);
-			ihl = h->IHL * 4;
-			total_length = NToH_Port(h->Length);
+			tp = static_cast<NTransport_Protocol>(bytes[9]);
+			_parse_addr_bytes(&bytes[12], ip, src);
+			_parse_addr_bytes(&bytes[16], ip, dst);
+			ihl = static_cast<uint32_t>(bytes[0] & 0x0F) * 4;
+			total_length = static_cast<uint32_t>((bytes[2] << 8) | bytes[3]);
 			return true;
 		}
 
@@ -506,17 +320,18 @@ bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTranspo
  * \param thl Transport header length in bytes.
  * \param total_length Transport header and payload length in bytes.
  * \return True for a supported transport protocol.
- * \remark The previous UDP branch fell through to the failure branch, so no UDP packet could ever be accepted.
+ * \remark The previous UDP branch fell through to the failure branch, so no UDP
+ * packet could ever be accepted.
  */
 bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TIP_Address_Container& src,
 					  TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length) {
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
-			auto h = reinterpret_cast<const TUDP_Header*>(header_start);
-			src.port = h->SourcePort;
-			dst.port = h->DestinationPort;
+			const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
+			src.port = static_cast<TNetwork_Port>(bytes[0] | (bytes[1] << 8));
+			dst.port = static_cast<TNetwork_Port>(bytes[2] | (bytes[3] << 8));
 			thl = sizeof(TUDP_Header);
-			total_length = NToH_Port(h->Length);
+			total_length = static_cast<uint32_t>((bytes[4] << 8) | bytes[5]);
 			return true;
 		}
 
@@ -545,7 +360,8 @@ bool CINet_Socket::Compare_Incoming_Destination(const TIP_Address_Container& in_
 
 NINet_Socket_Errors CINet_Socket::Configure(const NInternet_Protocol internet, const NTransport_Protocol transport) {
 	if (flags & static_cast<uint8_t>(NINet_Socket_Flags::CONFIGURED))
-		return NINet_Socket_Errors::REPEATED_CALL; // Overwriting configuration is not permitted
+		return NINet_Socket_Errors::REPEATED_CALL; // Overwriting configuration is
+												   // not permitted
 
 	ip = internet;
 	tp = transport;
@@ -555,10 +371,12 @@ NINet_Socket_Errors CINet_Socket::Configure(const NInternet_Protocol internet, c
 
 NINet_Socket_Errors CINet_Socket::Bind(const TIP_Address_Container& local) {
 	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::CONFIGURED)))
-		return NINet_Socket_Errors::BIND_FAIL; // Cannot bind if socket not configured
+		return NINet_Socket_Errors::BIND_FAIL; // Cannot bind if socket not
+											   // configured
 
 	if (local._ip != ip || sINet_Socket_Provider.Get_Socket(local, tp))
-		return NINet_Socket_Errors::REPEATED_CALL; // Overriding binding is not permitted
+		return NINet_Socket_Errors::REPEATED_CALL; // Overriding binding is not
+												   // permitted
 
 	local_addr = local;
 	flags |= static_cast<uint8_t>(NINet_Socket_Flags::BOUND);
@@ -567,7 +385,8 @@ NINet_Socket_Errors CINet_Socket::Bind(const TIP_Address_Container& local) {
 
 NINet_Socket_Errors CINet_Socket::Connect(const TIP_Address_Container& remote) {
 	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::BOUND)))
-		return NINet_Socket_Errors::CONNECT_FAIL; // Cannot connect if socket not bound
+		return NINet_Socket_Errors::CONNECT_FAIL; // Cannot connect if socket not
+												  // bound
 
 	if (remote._ip != ip)
 		return NINet_Socket_Errors::CONNECT_FAIL; // Need to bind to same address
@@ -627,14 +446,14 @@ bool CINet_Socket::Close() {
 	return true;
 }
 
-// ============================ Socket Provider ===================================
+// ============================ Socket Provider
+// ===================================
 
 CINet_Socket_Provider::CINet_Socket_Provider() {
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		bound[i] = nullptr;
 	}
 
-	// Kernel-internal lock - the userspace mutex API uses syscalls and is not usable here
 	spinlock_init(&provider_mtx);
 	sock_count = 0;
 }
@@ -644,21 +463,27 @@ CINet_Socket_Provider::~CINet_Socket_Provider() {
 }
 
 bool CINet_Socket_Provider::Register_Socket(CINet_Socket* socket) {
-	if (sock_count == INET_MAX_REGISTERED_SOCKETS)
-		return false;
-
 	spinlock_lock(&provider_mtx);
 
+	if (sock_count == INET_MAX_REGISTERED_SOCKETS) {
+		spinlock_unlock(&provider_mtx);
+		return false;
+	}
+
+	bool registered = false;
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
 		if (!bound[i]) {
 			bound[i] = socket;
+			registered = true;
 			break;
 		}
 	}
 
-	sock_count++;
+	if (registered)
+		sock_count++;
+
 	spinlock_unlock(&provider_mtx);
-	return true;
+	return registered;
 }
 
 bool CINet_Socket_Provider::Unregister_Socket(CINet_Socket* socket_addr) {
@@ -677,18 +502,6 @@ bool CINet_Socket_Provider::Unregister_Socket(CINet_Socket* socket_addr) {
 	return false;
 }
 
-bool CINet_Socket_Provider::Contains(const CINet_Socket* socket) const {
-	if (!socket)
-		return false;
-
-	for (const auto sock : bound) {
-		if (sock == socket)
-			return true;
-	}
-
-	return false;
-}
-
 CINet_Socket* CINet_Socket_Provider::Get_Socket(const TIP_Address_Container& address,
 												const NTransport_Protocol tp) const {
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
@@ -700,94 +513,3 @@ CINet_Socket* CINet_Socket_Provider::Get_Socket(const TIP_Address_Container& add
 }
 
 CINet_Socket_Provider sINet_Socket_Provider {};
-
-// ============================= INet Filesystem ============================
-
-bool Parse_IP(const char* str, uint32_t& end, NInternet_Protocol& ip) {
-	if (!str)
-		return false;
-
-	constexpr int TMPS = 3;
-	char tmp[TMPS];
-	int eix = 0;
-	end = 0;
-
-	for (; str[end] != '/' && str[end] != '\0'; end++) {
-		;
-	}
-
-	eix = static_cast<int>(end > TMPS) ? TMPS : end;
-	strncpy(tmp, str, eix);
-	tmp[eix - 1] = '\0';
-
-	ip = static_cast<NInternet_Protocol>(atoi(tmp));
-	return true;
-}
-
-bool Parse_TP(const char* str, uint32_t& end, NTransport_Protocol& tp) {
-	if (!str)
-		return false;
-
-	constexpr int TMPS = 5;
-	char tmp[TMPS];
-	int eix = 0;
-	end = 0;
-
-	for (; str[end] != '/' && str[end] != '\0'; end++) {
-		;
-	}
-
-	eix = static_cast<int>(end > TMPS) ? TMPS : end;
-	strncpy(tmp, str, eix);
-	tmp[eix - 1] = '\0';
-
-	for (const auto& tpc : transport_protos) {
-		if (strncmp(tmp, tpc.name, eix) == 0) {
-			tp = tpc.proto;
-			return true;
-		}
-	}
-
-	return false;
-}
-
-bool Parse_Port(const char* str, uint32_t& end, TIP_Address_Container& c) {
-	if (!str)
-		return false;
-
-	constexpr int TMPS = 6;
-	char tmp[TMPS];
-	int eix = 0;
-	end = 0;
-
-	for (; str[end] != '/' && str[end] != '\0'; end++) {
-		;
-	}
-
-	eix = static_cast<int>(end > TMPS) ? TMPS : end;
-	strncpy(tmp, str, eix);
-	tmp[eix - 1] = '\0';
-
-	c.port = static_cast<TNetwork_Port>(atoi(tmp));
-	return true;
-}
-
-bool Parse_Addr(const char* str, uint32_t& end, TIP_Address_Container& c, const NInternet_Protocol ip) {
-	if (!str)
-		return false;
-
-	constexpr int TMPS = 16;
-	char tmp[TMPS];
-	int eix = 0;
-	end = 0;
-
-	for (; str[end] != '/' && str[end] != '\0'; end++) {
-		;
-	}
-
-	eix = static_cast<int>(end > TMPS) ? TMPS : end;
-	strncpy(tmp, str, eix);
-	tmp[eix - 1] = '\0';
-
-	return _parse_addr_str(tmp, ip, c);
-}

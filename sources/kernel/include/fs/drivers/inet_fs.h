@@ -9,16 +9,6 @@ constexpr uint32_t INET_SOCKET_ERROR =
 	0xFFFFFFFF; // IFile calls on a TINet_Socket that return this value were erroneous
 constexpr uint32_t INET_MAX_REGISTERED_SOCKETS = 10; // Limit of sockets that can be registered in sINet_Socket_Provider
 
-constexpr const char* INET_IP4 = "4"; // IPv4 string ID
-constexpr const char* INET_UDP = "UDP"; // UDP string ID
-
-struct _INet_TP_Container {
-	const char* name;
-	NTransport_Protocol proto;
-};
-
-const _INet_TP_Container transport_protos[] = { { INET_UDP, NTransport_Protocol::UDP } };
-
 // Network socket status flags
 enum class NINet_Socket_Flags : uint8_t {
 	CLOSED = 1, // Socket is closed
@@ -132,28 +122,9 @@ class CINet_Socket_Provider {
 	// Un-register socket_addr from provider. Returns false if socket_addr is not in provider
 	bool Unregister_Socket(CINet_Socket* socket_addr);
 
-	// Tests if socket is contained in provider
-	bool Contains(const CINet_Socket* socket) const;
-
 	// Gets socket by address and tp. Returns nullptr if socket not found in bound socket array
 	CINet_Socket* Get_Socket(const TIP_Address_Container& address, const NTransport_Protocol tp) const;
 };
 
 // Socket provider singleton
 extern CINet_Socket_Provider sINet_Socket_Provider;
-
-// Parses IP version into ip from str. Parameter end holds the index of str where parsing was stopped. Returns true if
-// parsing was successful
-bool Parse_IP(const char* str, uint32_t& end, NInternet_Protocol& ip);
-
-// Parses TP version into tp from str. Parameter end holds the index of str where parsing was stopped. Returns true if
-// parsing was successful
-bool Parse_TP(const char* str, uint32_t& end, NTransport_Protocol& tp);
-
-// Parses port into c from str. Parameter end holds the index of str where parsing was stopped. Returns true if parsing
-// was successful
-bool Parse_Port(const char* str, uint32_t& end, TIP_Address_Container& c);
-
-// Parses IP address into c from str. Parameter end holds the index of str where parsing was stopped. Returns true if
-// parsing was successful
-bool Parse_Addr(const char* str, uint32_t& end, TIP_Address_Container& c, const NInternet_Protocol ip);

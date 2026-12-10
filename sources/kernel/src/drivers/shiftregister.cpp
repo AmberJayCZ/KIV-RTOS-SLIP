@@ -1,125 +1,126 @@
 #include <drivers/shiftregister.h>
 
-// na tvrdo definujeme, ze jsme shift registr pripojili sem - volitelne muzeme pak oddelit do nejake HAL vrstvy pro dany header
+// na tvrdo definujeme, ze jsme shift registr pripojili sem - volitelne muzeme pak oddelit do nejake HAL vrstvy pro dany
+// header
 CShift_Register sShift_Register(22, 27, 10);
 
 CShift_Register::CShift_Register(uint32_t latchPin, uint32_t dataPin, uint32_t clockPin)
-    : mLatch_Pin(latchPin), mData_Pin(dataPin), mClock_Pin(clockPin) {
-    //
+	: mLatch_Pin(latchPin), mData_Pin(dataPin), mClock_Pin(clockPin) {
+	//
 }
 
 bool CShift_Register::Open() {
-    if (mOpened) {
-        return false;
-    }
+	if (mOpened) {
+		return false;
+	}
 
-    // rezervujeme vsechny piny pro shift registr
+	// rezervujeme vsechny piny pro shift registr
 
-    if (!sGPIO.Reserve_Pin(mLatch_Pin, true, true)) {
-        return false;
-    }
+	if (!sGPIO.Reserve_Pin(mLatch_Pin, true, true)) {
+		return false;
+	}
 
-    if (!sGPIO.Reserve_Pin(mData_Pin, true, true)) {
-        sGPIO.Free_Pin(mLatch_Pin, true, true);
-        return false;
-    }
+	if (!sGPIO.Reserve_Pin(mData_Pin, true, true)) {
+		sGPIO.Free_Pin(mLatch_Pin, true, true);
+		return false;
+	}
 
-    if (!sGPIO.Reserve_Pin(mClock_Pin, true, true)) {
-        sGPIO.Free_Pin(mLatch_Pin, true, true);
-        sGPIO.Free_Pin(mData_Pin, true, true);
-        return false;
-    }
+	if (!sGPIO.Reserve_Pin(mClock_Pin, true, true)) {
+		sGPIO.Free_Pin(mLatch_Pin, true, true);
+		sGPIO.Free_Pin(mData_Pin, true, true);
+		return false;
+	}
 
-    // vsechny jsou vystupni
-    sGPIO.Set_GPIO_Function(mLatch_Pin, NGPIO_Function::Output);
-    sGPIO.Set_GPIO_Function(mData_Pin, NGPIO_Function::Output);
-    sGPIO.Set_GPIO_Function(mClock_Pin, NGPIO_Function::Output);
+	// vsechny jsou vystupni
+	sGPIO.Set_GPIO_Function(mLatch_Pin, NGPIO_Function::Output);
+	sGPIO.Set_GPIO_Function(mData_Pin, NGPIO_Function::Output);
+	sGPIO.Set_GPIO_Function(mClock_Pin, NGPIO_Function::Output);
 
-    mOpened = true;
+	mOpened = true;
 
-    return true;
+	return true;
 }
 
 void CShift_Register::Close() {
-    if (!mOpened) {
-        return;
-    }
+	if (!mOpened) {
+		return;
+	}
 
-    // prepneme piny na vstupni (setreni energii)
-    sGPIO.Set_GPIO_Function(mLatch_Pin, NGPIO_Function::Input);
-    sGPIO.Set_GPIO_Function(mData_Pin, NGPIO_Function::Input);
-    sGPIO.Set_GPIO_Function(mClock_Pin, NGPIO_Function::Input);
+	// prepneme piny na vstupni (setreni energii)
+	sGPIO.Set_GPIO_Function(mLatch_Pin, NGPIO_Function::Input);
+	sGPIO.Set_GPIO_Function(mData_Pin, NGPIO_Function::Input);
+	sGPIO.Set_GPIO_Function(mClock_Pin, NGPIO_Function::Input);
 
-    // a vratime je
-    sGPIO.Free_Pin(mLatch_Pin, true, true);
-    sGPIO.Free_Pin(mData_Pin, true, true);
-    sGPIO.Free_Pin(mClock_Pin, true, true);
+	// a vratime je
+	sGPIO.Free_Pin(mLatch_Pin, true, true);
+	sGPIO.Free_Pin(mData_Pin, true, true);
+	sGPIO.Free_Pin(mClock_Pin, true, true);
 
-    mOpened = false;
+	mOpened = false;
 }
 
 bool CShift_Register::Is_Opened() const {
-    return mOpened;
+	return mOpened;
 }
 
 void CShift_Register::Shift_In(bool bit) {
-    if (!mOpened) {
-        return;
-    }
+	if (!mOpened) {
+		return;
+	}
 
-    volatile int i;
+	volatile int i;
 
-    // budeme nahravat bity do banku
-    sGPIO.Set_Output(mLatch_Pin, false);
+	// budeme nahravat bity do banku
+	sGPIO.Set_Output(mLatch_Pin, false);
 
-    // nastavime bit
-    sGPIO.Set_Output(mData_Pin, bit);
-    // clock -> shift registr nasune bit ze vstupu do banku
-    sGPIO.Set_Output(mClock_Pin, true);
+	// nastavime bit
+	sGPIO.Set_Output(mData_Pin, bit);
+	// clock -> shift registr nasune bit ze vstupu do banku
+	sGPIO.Set_Output(mClock_Pin, true);
 
-    // pockat par milisekund
-    for (i = 0; i < 0x4000; i++) {
-        // aktivni cekani
-    }
+	// pockat par milisekund
+	for (i = 0; i < 0x4000; i++) {
+		// aktivni cekani
+	}
 
-    // vratit clock zpatky
-    sGPIO.Set_Output(mClock_Pin, false);
+	// vratit clock zpatky
+	sGPIO.Set_Output(mClock_Pin, false);
 
-    // pockat par milisekund
-    for (i = 0; i < 0x4000; i++){
-        // aktivni cekani
-    }
+	// pockat par milisekund
+	for (i = 0; i < 0x4000; i++) {
+		// aktivni cekani
+	}
 
-    // propiseme bank do vystupu
-    sGPIO.Set_Output(mLatch_Pin, true);
+	// propiseme bank do vystupu
+	sGPIO.Set_Output(mLatch_Pin, true);
 }
 
 void CShift_Register::Shift_In(uint8_t byte) {
-    if (!mOpened) {
-        return;
-    }
+	if (!mOpened) {
+		return;
+	}
 
-    volatile int i;
+	volatile int i;
 
-    // zapisovat do banku
-    sGPIO.Set_Output(mLatch_Pin, false);
+	// zapisovat do banku
+	sGPIO.Set_Output(mLatch_Pin, false);
 
-    // nasuneme bity od nejvyssiho po nejnizsi (aby na vystupu byly v poradi)
-    for (int j = 7; j >= 0; j--) {
-        sGPIO.Set_Output(mData_Pin, ((byte >> j) & 0x1));
-        sGPIO.Set_Output(mClock_Pin, true);
+	// nasuneme bity od nejvyssiho po nejnizsi (aby na vystupu byly v poradi)
+	for (int j = 7; j >= 0; j--) {
+		sGPIO.Set_Output(mData_Pin, ((byte >> j) & 0x1));
+		sGPIO.Set_Output(mClock_Pin, true);
 
-        for (i = 0; i < 0x4000; i++) {
-            // aktivni cekani
-        }
+		for (i = 0; i < 0x4000; i++) {
+			// aktivni cekani
+		}
 
-        sGPIO.Set_Output(mClock_Pin, false);
+		sGPIO.Set_Output(mClock_Pin, false);
 
-        for (i = 0; i < 0x4000; i++) {
-            // aktivni cekani
-        }
-    }
+		for (i = 0; i < 0x4000; i++) {
+			// aktivni cekani
+		}
+	}
 
-    // propiseme bank na vystup
-    sGPIO.Set_Output(mLatch_Pin, true);
+	// propiseme bank na vystup
+	sGPIO.Set_Output(mLatch_Pin, true);
 }

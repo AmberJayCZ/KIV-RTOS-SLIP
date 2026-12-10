@@ -6,9 +6,6 @@
 #include <drivers/bridges/inet_defs.h>
 #include <process/process_manager.h>
 
-// Progress messages are diagnostic only. Define NTP_DIAGNOSTICS to show them
-// on the OLED; otherwise they compile to nothing and no extra I2C traffic is
-// generated between sending a request and reading the reply.
 #ifdef NTP_DIAGNOSTICS
 #define NTP_SHOW_DIAG(first, second) Show_Diag((first), (second))
 #else
@@ -40,7 +37,7 @@ constexpr uint32_t SECONDS_FOR_DISPLAY_REFRESH = 1;
 constexpr uint32_t SYNC_INTERVAL_TICKS = (SECONDS_PER_SYNC * TICKS_PER_SECOND_NUMERATOR) / 2; // 60 s in ticks
 constexpr uint32_t RETRY_INTERVAL_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
 constexpr uint32_t REPLY_TIMEOUT_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
-constexpr uint32_t POLL_SLEEP_TICKS = 8; // About 10 ms in ticks
+constexpr uint32_t POLL_SLEEP_TICKS = (10 * TICKS_PER_SECOND_NUMERATOR) / 2000; // About 10 ms in ticks
 constexpr uint32_t DISPLAY_SLEEP_TICKS =
 	(SECONDS_FOR_DISPLAY_REFRESH * TICKS_PER_SECOND_NUMERATOR) / 2; // About 1 s in ticks
 
@@ -166,19 +163,31 @@ void Format_Utc(const uint32_t unix_seconds, char* date, char* time) {
  * status rows.
  */
 void Show_Status(COLED_Display& display, const char* first, const char* second) {
-	// Do not Clear() here: Clear() flips an empty buffer to the panel, so the
-	// display goes black between that flip and the flip that draws the text.
-	// With several diagnostics in a row this looks like a dead/blank screen.
-	display.Put_String(0, OLED_DATE_LINE, first);
-	if (second)
-		display.Put_String(0, OLED_STATUS_LINE, second);
+	// NOTE: Do not Clear() here
+	constexpr uint32_t LINE_CHARS = 21;
+	char first_line[LINE_CHARS + 1];
+	char second_line[LINE_CHARS + 1];
+
+	auto pad_line = [](char* dst, const char* src) {
+		uint32_t i = 0;
+		if (src) {
+			for (; src[i] != '\0' && i < LINE_CHARS; i++)
+				dst[i] = src[i];
+		}
+		for (; i < LINE_CHARS; i++)
+			dst[i] = ' ';
+		dst[LINE_CHARS] = '\0';
+	};
+
+	pad_line(first_line, first);
+	pad_line(second_line, second);
+
+	display.Put_String(0, OLED_DATE_LINE, first_line);
+	display.Put_String(0, OLED_STATUS_LINE, second_line);
 
 	display.Flip();
 }
 
-// Progress reporting for the query routine. main() points this at its display
-// so a stall can be narrowed down to a specific call without guessing from a
-// blank panel.
 #ifdef NTP_DIAGNOSTICS
 COLED_Display* gDiagDisplay = nullptr;
 
@@ -313,8 +322,6 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 
-	// Keep each initialization step on the panel for one refresh period so it is
-	// possible to tell exactly where startup stopped if the OLED appears frozen.
 	Show_Status(display, "DEV:slip ready", "configuring");
 	sleep(DISPLAY_SLEEP_TICKS);
 
