@@ -446,12 +446,14 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 							  const NTransport_Protocol tp) {
 	switch (ip) {
 		case NInternet_Protocol::V4: {
-			auto header = reinterpret_cast<const TIPv4_Header*>(headers);
+			// Read every word byte-wise so an unaligned frame cannot trigger an
+			// unaligned halfword load (the RX buffer is a plain char array).
 			uint16_t sum = 0;
-			auto header_arr = reinterpret_cast<const uint16_t*>(header);
 
-			for (auto i = 0; i < iph_length / 2; i++) { // IP checksum is calculated using 16b words
-				sum = _calculate_1s_complement_sum(sum, _rbo16(header_arr[i]));
+			for (uint32_t i = 0; i + 1 < iph_length; i += 2) {
+				const uint16_t word = static_cast<uint16_t>(static_cast<uint8_t>(headers[i])) |
+									  (static_cast<uint16_t>(static_cast<uint8_t>(headers[i + 1])) << 8);
+				sum = _calculate_1s_complement_sum(sum, _rbo16(word));
 			}
 
 			if (sum != 0xFFFF) // Sum should be all 1s
@@ -479,16 +481,16 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 // Parses IP header
 bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp,
 					  TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& ihl, uint32_t& total_length) {
-	ip = static_cast<NInternet_Protocol>(reinterpret_cast<const TIP_Header_Pretext*>(header_start)->IPVersion);
+	const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
+	ip = static_cast<NInternet_Protocol>((bytes[0] >> 4) & 0x0F);
 
 	switch (ip) {
 		case NInternet_Protocol::V4: {
-			auto h = reinterpret_cast<const TIPv4_Header*>(header_start);
-			tp = static_cast<NTransport_Protocol>(h->DataProtocol);
-			_parse_addr_bytes(&h->SourceAddress, ip, src);
-			_parse_addr_bytes(&h->DestinationAddress, ip, dst);
-			ihl = h->IHL * 4;
-			total_length = NToH_Port(h->Length);
+			tp = static_cast<NTransport_Protocol>(bytes[9]);
+			_parse_addr_bytes(&bytes[12], ip, src);
+			_parse_addr_bytes(&bytes[16], ip, dst);
+			ihl = static_cast<uint32_t>(bytes[0] & 0x0F) * 4;
+			total_length = static_cast<uint32_t>((bytes[2] << 8) | bytes[3]);
 			return true;
 		}
 
@@ -512,11 +514,11 @@ bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TI
 					  TIP_Address_Container& dst, uint32_t& thl, uint32_t& total_length) {
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
-			auto h = reinterpret_cast<const TUDP_Header*>(header_start);
-			src.port = h->SourcePort;
-			dst.port = h->DestinationPort;
+			const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
+			src.port = static_cast<TNetwork_Port>((bytes[0] << 8) | bytes[1]);
+			dst.port = static_cast<TNetwork_Port>((bytes[2] << 8) | bytes[3]);
 			thl = sizeof(TUDP_Header);
-			total_length = NToH_Port(h->Length);
+			total_length = static_cast<uint32_t>((bytes[4] << 8) | bytes[5]);
 			return true;
 		}
 
