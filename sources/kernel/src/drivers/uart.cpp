@@ -154,14 +154,16 @@ void CUART::Write(char c) {
 	while (!(mAUX.Get_Register(hal::AUX_Reg::MU_LSR) & (1 << 5))) {
 		if (++attempts >= Max_Attempts) {
 #if SLIP_DIAGNOSTICS_ENABLED
-			gUartMaxTxPolls = Max_Attempts;
+			if (gUartMaxTxPolls < Max_Attempts)
+				gUartMaxTxPolls = Max_Attempts;
 			gUartLastLsr = mAUX.Get_Register(hal::AUX_Reg::MU_LSR);
 #endif // SLIP_DIAGNOSTICS_ENABLED
 			return; // drop the byte instead of hanging the caller
 		}
 	}
 #if SLIP_DIAGNOSTICS_ENABLED
-	gUartMaxTxPolls = attempts;
+	if (gUartMaxTxPolls < attempts)
+		gUartMaxTxPolls = attempts;
 	gUartLastLsr = mAUX.Get_Register(hal::AUX_Reg::MU_LSR);
 #endif // SLIP_DIAGNOSTICS_ENABLED
 
