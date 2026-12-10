@@ -7,23 +7,28 @@ RUN_DIR="${SLIP_NTP_RUN_DIR:-/tmp/slip-ntp}"
 TTY_DEV=""
 WAIT_SECONDS="120"
 RECEIVE_MODE="${SLIP_NTP_RECEIVE:-packet}"
+USE_CHRONY=0
 HOST_IP="192.168.0.1"
 PI_IP="192.168.0.2"
 CAPTURE="$RUN_DIR/capture.pcap"
 
 usage() {
 	cat >&2 <<EOF
-usage: sudo $0 [--receive packet|udp] [--no-bypass] <serial-device> [timeout-seconds]
+usage: sudo $0 [--receive packet|udp] [--no-bypass] [--use-chrony] <serial-device> [timeout-seconds]
 
   --receive packet   sniff requests with AF_PACKET, bypassing local UDP delivery
                      (default; this is the original test)
   --receive udp      receive requests on a normal UDP socket (no bypass)
   --no-bypass        alias for --receive udp
+  --use-chrony       start chronyd and let it answer the Pi instead of ntp_responder.py
+                     (without this flag chronyd is stopped so UDP 123 is free for
+                     the responder). chronyd must be allowed to serve the SLIP subnet.
   --                 stop option parsing
 
 examples:
   sudo $0 /dev/ttyUSB0 120
   sudo $0 --no-bypass /dev/ttyUSB0
+  sudo $0 --use-chrony /dev/ttyUSB0
 EOF
 }
 
@@ -31,41 +36,45 @@ POSITIONAL=()
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-		--receive)
-			if [[ $# -lt 2 ]]; then
-				echo "error: --receive needs packet or udp" >&2
-				usage
-				exit 2
-			fi
-			RECEIVE_MODE="$2"
-			shift 2
-			;;
-		--receive=*)
-			RECEIVE_MODE="${1#*=}"
-			shift
-			;;
-		--no-bypass)
-			RECEIVE_MODE="udp"
-			shift
-			;;
-		-h|--help)
-			usage
-			exit 0
-			;;
-		--)
-			shift
-			POSITIONAL+=("$@")
-			break
-			;;
-		-*)
-			echo "error: unknown option: $1" >&2
+	--receive)
+		if [[ $# -lt 2 ]]; then
+			echo "error: --receive needs packet or udp" >&2
 			usage
 			exit 2
-			;;
-		*)
-			POSITIONAL+=("$1")
-			shift
-			;;
+		fi
+		RECEIVE_MODE="$2"
+		shift 2
+		;;
+	--receive=*)
+		RECEIVE_MODE="${1#*=}"
+		shift
+		;;
+	--no-bypass)
+		RECEIVE_MODE="udp"
+		shift
+		;;
+	--use-chrony)
+		USE_CHRONY=1
+		shift
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	--)
+		shift
+		POSITIONAL+=("$@")
+		break
+		;;
+	-*)
+		echo "error: unknown option: $1" >&2
+		usage
+		exit 2
+		;;
+	*)
+		POSITIONAL+=("$1")
+		shift
+		;;
 	esac
 done
 
@@ -97,6 +106,18 @@ fi
 if [[ "$(id -u)" -ne 0 ]]; then
 	echo "error: this script must run as root" >&2
 	exit 1
+fi
+
+# Turn chronyd on or off before anything else touches UDP port 123.
+if [[ "$USE_CHRONY" -eq 1 ]]; then
+	echo "Starting chronyd (--use-chrony)."
+	if ! systemctl start chronyd; then
+		echo "error: could not start chronyd" >&2
+		exit 1
+	fi
+else
+	echo "Stopping chronyd (use --use-chrony to test against it)."
+	systemctl stop chronyd 2>/dev/null || true
 fi
 
 RESPONDER_PID=""
@@ -152,9 +173,9 @@ rm -f "$CAPTURE" "$RUN_DIR/responder.log" "$RUN_DIR/tcpdump.log" "$RUN_DIR/verif
 # A responder left behind by an earlier interrupted run can keep the UDP port
 # bound while logging to a stale file, silently swallowing every request.
 for oldpid in $(pgrep -f 'ntp_responder\.py' || true); do
-    if [[ "$oldpid" -ne "$$" ]]; then
-        kill -TERM "$oldpid" 2>/dev/null || true
-    fi
+	if [[ "$oldpid" -ne "$$" ]]; then
+		kill -TERM "$oldpid" 2>/dev/null || true
+	fi
 done
 sleep 0.2
 
@@ -162,15 +183,28 @@ if "$SCRIPT_DIR/host_setup.sh" "$TTY_DEV" "$HOST_IP/24"; then
 	SLIP_READY=1
 fi
 
-python3 "$SCRIPT_DIR/ntp_responder.py" --bind "$HOST_IP" --receive "$RECEIVE_MODE" \
-	>"$RUN_DIR/responder.log" 2>&1 &
-RESPONDER_PID=$!
-sleep 0.5
+if [[ "$USE_CHRONY" -eq 1 ]]; then
+	# chronyd answers instead of ntp_responder.py. It only serves clients
+	# that are allowed, so permit the SLIP subnet at runtime (needs root).
+	if ! chronyc allow "${HOST_IP%.*}.0/24" >"$RUN_DIR/responder.log" 2>&1; then
+		echo "warning: 'chronyc allow' failed; add 'allow ${HOST_IP%.*}.0/24' to chrony.conf" >&2
+		cat "$RUN_DIR/responder.log" >&2
+	fi
+	if ! ss -lunH 2>/dev/null | grep -q ':123\b'; then
+		echo "warning: nothing is listening on UDP 123; check chronyd and its 'port' setting" >&2
+	fi
+	echo "NTP server: chronyd (ntp_responder.py not started)." | tee -a "$RUN_DIR/responder.log"
+else
+	python3 "$SCRIPT_DIR/ntp_responder.py" --bind "$HOST_IP" --receive "$RECEIVE_MODE" \
+		>"$RUN_DIR/responder.log" 2>&1 &
+	RESPONDER_PID=$!
+	sleep 0.5
 
-if ! kill -0 "$RESPONDER_PID" 2>/dev/null; then
-	echo "error: NTP responder failed to start" >&2
-	cat "$RUN_DIR/responder.log" >&2
-	exit 1
+	if ! kill -0 "$RESPONDER_PID" 2>/dev/null; then
+		echo "error: NTP responder failed to start" >&2
+		cat "$RUN_DIR/responder.log" >&2
+		exit 1
+	fi
 fi
 
 tcpdump -i sl0 -nn -s 0 -U -w "$CAPTURE" 'udp port 123' >"$RUN_DIR/tcpdump.log" 2>&1 &
@@ -183,7 +217,9 @@ if ! kill -0 "$TCPDUMP_PID" 2>/dev/null; then
 	exit 1
 fi
 
-if [[ "$RECEIVE_MODE" == "udp" ]]; then
+if [[ "$USE_CHRONY" -eq 1 ]]; then
+	echo "Receive path: chronyd (kernel UDP socket)."
+elif [[ "$RECEIVE_MODE" == "udp" ]]; then
 	echo "Receive path: normal UDP socket (no bypass)."
 else
 	echo "Receive path: AF_PACKET sniffing (bypasses local UDP delivery)."
@@ -224,7 +260,9 @@ cat "$RUN_DIR/verify.log"
 
 echo
 if [[ "$FINAL_STATUS" -eq 0 ]]; then
-	if [[ "$RECEIVE_MODE" == "udp" ]]; then
+	if [[ "$USE_CHRONY" -eq 1 ]]; then
+		echo "PASS: chronyd answered the Pi's NTP request over SLIP."
+	elif [[ "$RECEIVE_MODE" == "udp" ]]; then
 		echo "PASS: normal UDP receive path delivered a valid NTP response over SLIP."
 	else
 		echo "PASS: host received a valid NTP response over SLIP (AF_PACKET receive path)."
@@ -240,7 +278,12 @@ echo "  - OLED still on 'opening DEV:slip'? Re-flash and reset the Pi; the NTP t
 echo "  - OLED on 'DEV:slip failed'? Check that no other task holds DEV:uart/0 (see the SLIP driver init)." >&2
 echo "  - OLED on 'NTP: no reply'? Confirm the responder log below lists requests from $PI_IP." >&2
 echo "  - Confirm the adapter is on $TTY_DEV and wired to GPIO14/15 as described in README.md." >&2
-if [[ "$RECEIVE_MODE" == "udp" ]]; then
+if [[ "$USE_CHRONY" -eq 1 ]]; then
+	echo "  - chrony mode: check 'chronyc tracking' and 'chronyc clients'. An unsynchronized chronyd" >&2
+	echo "    answers with stratum 16, which verify_capture.py rejects; add 'local stratum 10' to chrony.conf." >&2
+	echo "  - Make sure chrony.conf has no 'port 0' and that firewalld/nft lets UDP 123 in from the SLIP subnet." >&2
+fi
+if [[ "$USE_CHRONY" -eq 0 && "$RECEIVE_MODE" == "udp" ]]; then
 	echo "  - Normal-UDP mode saw no request: this is the host kernel delivery problem, not the Pi." >&2
 	echo "    Re-run without --no-bypass to confirm the Pi is sending, then inspect:" >&2
 	echo "      ss -lunp | grep ':123'" >&2
