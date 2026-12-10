@@ -219,8 +219,12 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	fsSLIP_Driver.Lock_Buffer();
 
 	SLIP_STAGE(8);
-	fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], msg_enc + header_enc - 1);
+	const uint32_t first_len = msg_enc + header_enc - 1;
 	// -1 because header_enc includes the END tag we overwrote
+	if (fsSLIP_Driver.Send_Message(&send_transform_buff[header_len], first_len) != first_len) {
+		fsSLIP_Driver.Unlock_Buffer();
+		return INET_SOCKET_ERROR;
+	}
 
 	// If encoding was not completed, we encode and send the rest of the message.
 	// Bound the retries so a stuck encoder cannot hard-hang the task.
@@ -228,7 +232,10 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	while (!finished && encode_guard++ < 16) {
 		msg_enc = SLIP_Encode(&buff[str_idx], num - str_idx, send_transform_buff, SLIP_TB_SIZE, endpos, finished);
 		str_idx += endpos;
-		fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc);
+		if (fsSLIP_Driver.Send_Message(send_transform_buff, msg_enc) != msg_enc) {
+			fsSLIP_Driver.Unlock_Buffer();
+			return INET_SOCKET_ERROR;
+		}
 	}
 
 	// Release access to buffer
@@ -237,7 +244,10 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	SLIP_STAGE(10);
 	fsSLIP_Driver.Run_Driver_Step();
 	SLIP_STAGE(11);
-	return num;
+
+	// A truncated encoding means the frame was never terminated, so the peer
+	// cannot decode it - report the failure instead of pretending success.
+	return finished ? num : INET_SOCKET_ERROR;
 }
 
 uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
