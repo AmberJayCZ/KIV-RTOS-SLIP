@@ -326,8 +326,8 @@ bool _parse_tp_header(const char* header_start, const NTransport_Protocol tp, TI
 	switch (tp) {
 		case NTransport_Protocol::UDP: {
 			const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
-			src.port = static_cast<TNetwork_Port>((bytes[0] << 8) | bytes[1]);
-			dst.port = static_cast<TNetwork_Port>((bytes[2] << 8) | bytes[3]);
+			src.port = static_cast<TNetwork_Port>(bytes[0] | (bytes[1] << 8));
+			dst.port = static_cast<TNetwork_Port>(bytes[2] | (bytes[3] << 8));
 			thl = sizeof(TUDP_Header);
 			total_length = static_cast<uint32_t>((bytes[4] << 8) | bytes[5]);
 			return true;
