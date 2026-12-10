@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Local SNTP responder for the KIV-RTOS SLIP NTP test.
 
-Receives requests by sniffing raw frames on sl0 (tcpdump sees them there even
-when the kernel UDP stack does not deliver them) and sends replies through a
-regular UDP socket so the kernel routes them back over sl0.
+Two receive paths are available:
+
+* ``packet`` (default) - sniff raw IPv4 frames on sl0 through AF_PACKET.  This
+  bypasses the kernel's local UDP delivery, so it works even when a bound UDP
+  socket never sees the request.  Replies are still sent through a normal UDP
+  socket so the kernel routes them back over sl0.
+* ``udp`` (``--no-bypass``) - receive on the same normal UDP socket that sends
+  the replies.  This exercises the unbypassed kernel path and fails if the host
+  does not deliver the SLIP frames to a local UDP socket.
 """
 
 import argparse
@@ -69,13 +75,27 @@ def parse_raw_frame(frame: bytes, port: int):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bind", default="192.168.0.1", help="IPv4 address to bind")
     parser.add_argument("--port", type=int, default=123, help="UDP port to bind")
     parser.add_argument("--iface", default="sl0", help="interface to sniff for requests")
+    parser.add_argument(
+        "--receive",
+        choices=("packet", "udp"),
+        default="packet",
+        help="request receive path: 'packet' sniffs sl0 via AF_PACKET and bypasses "
+        "local UDP delivery (default); 'udp' uses a normal UDP socket",
+    )
+    parser.add_argument(
+        "--no-bypass",
+        action="store_true",
+        help="alias for --receive udp (test the normal kernel UDP receive path)",
+    )
     args = parser.parse_args()
+    receive_mode = "udp" if args.no_bypass else args.receive
 
     # UDP socket for replies. The kernel routes them back to the Pi over sl0.
+    # In udp mode this socket also receives the requests, without any bypass.
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -85,19 +105,33 @@ def main() -> int:
         print("hint: stop chronyd/ntpd or another service using UDP port 123", file=sys.stderr)
         return 1
 
-    # Raw socket for receiving. tcpdump sees the frames on sl0 through the same
-    # path, so this works even if the kernel UDP stack does not deliver them.
-    try:
-        # ETH_P_ALL matches tcpdump's capture path; the dport==123 filter below
-        # keeps our own outgoing replies from being treated as requests.
-        sniffer = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
-        sniffer.bind((args.iface, 0))
-    except OSError as exc:
-        print(f"error: cannot sniff {args.iface}: {exc}", file=sys.stderr)
-        print("hint: run this script as root", file=sys.stderr)
-        return 1
+    sniffer = None
+    if receive_mode == "packet":
+        # Raw socket for receiving. tcpdump sees the frames on sl0 through the
+        # same path, so this works even if the kernel UDP stack does not
+        # deliver them.
+        try:
+            # ETH_P_ALL matches tcpdump's capture path; the dport==123 filter
+            # below keeps our own outgoing replies from being treated as
+            # requests.
+            sniffer = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+            sniffer.bind((args.iface, 0))
+        except OSError as exc:
+            print(f"error: cannot sniff {args.iface}: {exc}", file=sys.stderr)
+            print("hint: run this script as root", file=sys.stderr)
+            return 1
 
-    print(f"NTP responder listening on {args.bind}:{args.port}, sniffing {args.iface}", flush=True)
+        print(
+            f"NTP responder listening on {args.bind}:{args.port}, "
+            f"receive path: AF_PACKET on {args.iface} (bypass)",
+            flush=True,
+        )
+    else:
+        print(
+            f"NTP responder listening on {args.bind}:{args.port}, "
+            f"receive path: normal UDP socket (no bypass)",
+            flush=True,
+        )
 
     def handle(data: bytes, peer_addr: str, peer_port: int) -> None:
         if len(data) < NTP_PACKET_SIZE:
@@ -120,6 +154,11 @@ def main() -> int:
 
     try:
         while True:
+            if receive_mode == "udp":
+                data, peer = sock.recvfrom(2048)
+                handle(data, peer[0], peer[1])
+                continue
+
             frame, _ = sniffer.recvfrom(2048)
             parsed = parse_raw_frame(frame, args.port)
             if parsed is None:
@@ -129,7 +168,8 @@ def main() -> int:
     except KeyboardInterrupt:
         print("NTP responder stopped.", flush=True)
     finally:
-        sniffer.close()
+        if sniffer is not None:
+            sniffer.close()
         sock.close()
 
     return 0

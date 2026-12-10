@@ -4,15 +4,93 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR="${SLIP_NTP_RUN_DIR:-/tmp/slip-ntp}"
-TTY_DEV="${1:-}"
-WAIT_SECONDS="${2:-120}"
+TTY_DEV=""
+WAIT_SECONDS="120"
+RECEIVE_MODE="${SLIP_NTP_RECEIVE:-packet}"
 HOST_IP="192.168.0.1"
 PI_IP="192.168.0.2"
 CAPTURE="$RUN_DIR/capture.pcap"
 
+usage() {
+	cat >&2 <<EOF
+usage: sudo $0 [--receive packet|udp] [--no-bypass] <serial-device> [timeout-seconds]
+
+  --receive packet   sniff requests with AF_PACKET, bypassing local UDP delivery
+                     (default; this is the original test)
+  --receive udp      receive requests on a normal UDP socket (no bypass)
+  --no-bypass        alias for --receive udp
+  --                 stop option parsing
+
+examples:
+  sudo $0 /dev/ttyUSB0 120
+  sudo $0 --no-bypass /dev/ttyUSB0
+EOF
+}
+
+POSITIONAL=()
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--receive)
+			if [[ $# -lt 2 ]]; then
+				echo "error: --receive needs packet or udp" >&2
+				usage
+				exit 2
+			fi
+			RECEIVE_MODE="$2"
+			shift 2
+			;;
+		--receive=*)
+			RECEIVE_MODE="${1#*=}"
+			shift
+			;;
+		--no-bypass)
+			RECEIVE_MODE="udp"
+			shift
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			POSITIONAL+=("$@")
+			break
+			;;
+		-*)
+			echo "error: unknown option: $1" >&2
+			usage
+			exit 2
+			;;
+		*)
+			POSITIONAL+=("$1")
+			shift
+			;;
+	esac
+done
+
+if [[ ${#POSITIONAL[@]} -gt 0 ]]; then
+	TTY_DEV="${POSITIONAL[0]}"
+fi
+
+if [[ ${#POSITIONAL[@]} -gt 1 ]]; then
+	WAIT_SECONDS="${POSITIONAL[1]}"
+fi
+
+if [[ ${#POSITIONAL[@]} -gt 2 ]]; then
+	echo "error: too many positional arguments" >&2
+	usage
+	exit 2
+fi
+
+if [[ "$RECEIVE_MODE" != "packet" && "$RECEIVE_MODE" != "udp" ]]; then
+	echo "error: --receive must be 'packet' or 'udp' (got '$RECEIVE_MODE')" >&2
+	usage
+	exit 2
+fi
+
 if [[ -z "$TTY_DEV" ]]; then
-	echo "usage: sudo $0 <serial-device> [timeout-seconds]" >&2
-	echo "example: sudo $0 /dev/ttyUSB0 120" >&2
+	usage
 	exit 2
 fi
 
@@ -65,7 +143,7 @@ bash build.sh
 cd "$PREBUILD_CWD"
 
 cd "$SCRIPT_DIR/../../"
-sudo ./misc/flasher/uart_flasher ./sources/build/kernel.srec /dev/ttyUSB0
+sudo ./misc/flasher/uart_flasher ./sources/build/kernel.srec "$TTY_DEV"
 cd "$PREBUILD_CWD"
 
 mkdir -p "$RUN_DIR"
@@ -84,7 +162,8 @@ if "$SCRIPT_DIR/host_setup.sh" "$TTY_DEV" "$HOST_IP/24"; then
 	SLIP_READY=1
 fi
 
-python3 "$SCRIPT_DIR/ntp_responder.py" --bind "$HOST_IP" >"$RUN_DIR/responder.log" 2>&1 &
+python3 "$SCRIPT_DIR/ntp_responder.py" --bind "$HOST_IP" --receive "$RECEIVE_MODE" \
+	>"$RUN_DIR/responder.log" 2>&1 &
 RESPONDER_PID=$!
 sleep 0.5
 
@@ -102,6 +181,12 @@ if ! kill -0 "$TCPDUMP_PID" 2>/dev/null; then
 	echo "error: tcpdump failed to start" >&2
 	cat "$RUN_DIR/tcpdump.log" >&2
 	exit 1
+fi
+
+if [[ "$RECEIVE_MODE" == "udp" ]]; then
+	echo "Receive path: normal UDP socket (no bypass)."
+else
+	echo "Receive path: AF_PACKET sniffing (bypasses local UDP delivery)."
 fi
 
 echo "Waiting up to ${WAIT_SECONDS}s for NTP traffic from ${PI_IP}."
@@ -139,7 +224,11 @@ cat "$RUN_DIR/verify.log"
 
 echo
 if [[ "$FINAL_STATUS" -eq 0 ]]; then
-	echo "PASS: host received a valid NTP response over SLIP."
+	if [[ "$RECEIVE_MODE" == "udp" ]]; then
+		echo "PASS: normal UDP receive path delivered a valid NTP response over SLIP."
+	else
+		echo "PASS: host received a valid NTP response over SLIP (AF_PACKET receive path)."
+	fi
 	echo "Capture: $CAPTURE"
 	echo "Responder log: $RUN_DIR/responder.log"
 	exit 0
@@ -151,6 +240,16 @@ echo "  - OLED still on 'opening DEV:slip'? Re-flash and reset the Pi; the NTP t
 echo "  - OLED on 'DEV:slip failed'? Check that no other task holds DEV:uart/0 (see the SLIP driver init)." >&2
 echo "  - OLED on 'NTP: no reply'? Confirm the responder log below lists requests from $PI_IP." >&2
 echo "  - Confirm the adapter is on $TTY_DEV and wired to GPIO14/15 as described in README.md." >&2
+if [[ "$RECEIVE_MODE" == "udp" ]]; then
+	echo "  - Normal-UDP mode saw no request: this is the host kernel delivery problem, not the Pi." >&2
+	echo "    Re-run without --no-bypass to confirm the Pi is sending, then inspect:" >&2
+	echo "      ss -lunp | grep ':123'" >&2
+	echo "      sudo firewall-cmd --zone=public --list-all   # Fedora/RHEL firewalld" >&2
+	echo "      sudo nft list ruleset   # or: sudo iptables-save" >&2
+	echo "      sysctl net.ipv4.conf.sl0.rp_filter net.ipv4.conf.all.rp_filter" >&2
+	echo "    On firewalld hosts, allow the SLIP subnet to reach UDP 123, e.g.:" >&2
+	echo "      sudo firewall-cmd --add-service=ntp   # temporary, default zone" >&2
+fi
 echo "Capture: $CAPTURE" >&2
 echo "Responder log: $RUN_DIR/responder.log" >&2
 echo "tcpdump log: $RUN_DIR/tcpdump.log" >&2
