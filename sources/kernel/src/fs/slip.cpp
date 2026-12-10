@@ -319,7 +319,9 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 
 	const auto payload_len = udp_total_len - tph_len;
 	const auto headers_valid = _verify_header_checksums(ip_header, in_ip, iph_len, in_tp);
-	const auto src_match = Compare_Incoming_Source(in_src) && Compare_Addresses(addr, in_src);
+	// Compare_Incoming_Source already validates the connected remote endpoint.
+	// The caller's addr is an output parameter filled in below.
+	const auto src_match = Compare_Incoming_Source(in_src);
 	char discard_buff[32];
 
 	if (!headers_valid || !src_match) {
