@@ -730,7 +730,7 @@ IFile* CSLIP_Driver::Open_File(const char* path, NFile_Open_Mode mode) {
 
 	if (!tmp) {
 		socket->Close();
-		// maybe call free on pointer?
+		delete socket;
 		return nullptr;
 	}
 
