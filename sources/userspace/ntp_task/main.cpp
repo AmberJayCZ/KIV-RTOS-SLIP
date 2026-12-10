@@ -40,7 +40,7 @@ constexpr uint32_t SECONDS_FOR_DISPLAY_REFRESH = 1;
 constexpr uint32_t SYNC_INTERVAL_TICKS = (SECONDS_PER_SYNC * TICKS_PER_SECOND_NUMERATOR) / 2; // 60 s in ticks
 constexpr uint32_t RETRY_INTERVAL_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
 constexpr uint32_t REPLY_TIMEOUT_TICKS = (SECONDS_BETWEEN_RETRIES * TICKS_PER_SECOND_NUMERATOR) / 2; // 2 s in ticks
-constexpr uint32_t POLL_SLEEP_TICKS = 8; // About 10 ms in ticks
+constexpr uint32_t POLL_SLEEP_TICKS = (10 * TICKS_PER_SECOND_NUMERATOR) / 2000; // About 10 ms in ticks
 constexpr uint32_t DISPLAY_SLEEP_TICKS =
 	(SECONDS_FOR_DISPLAY_REFRESH * TICKS_PER_SECOND_NUMERATOR) / 2; // About 1 s in ticks
 
