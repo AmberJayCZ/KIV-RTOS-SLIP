@@ -393,8 +393,12 @@ bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const 
 	for (uint32_t i = 0; i < UDP_HEADER_LEN; i += 2)
 		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(buff, UDP_OFFSET + i)));
 
-	for (uint32_t i = 0; i + 1 < message_length; i += 2)
+	uint32_t i = 0;
+	for (; i + 1 < message_length; i += 2)
 		sum = _calculate_1s_complement_sum(sum, _rbo16(read_word(message, i)));
+	// A trailing odd byte forms the high half of the final 16-bit word.
+	if (i < message_length)
+		sum = _calculate_1s_complement_sum(sum, static_cast<uint16_t>(static_cast<uint8_t>(message[i]) << 8));
 
 	uint16_t udp_checksum = static_cast<uint16_t>(~sum & 0xFFFF);
 	if (udp_checksum == 0)
