@@ -16,7 +16,10 @@ uint16_t _rbo16(const uint16_t val) {
 	return static_cast<uint16_t>(((val & 0x00FF) << 8) | ((val >> 8) & 0x00FF));
 }
 
-// TODO: testing
+/**
+ * \brief Calculates 1s complement of a and b
+ * \return
+ */
 uint16_t _calculate_1s_complement_sum(const uint16_t a, const uint16_t b) {
 	uint16_t res = a + b;
 
@@ -76,8 +79,6 @@ bool _parse_addr_bytes(const void* bytes, const NInternet_Protocol ip, TIP_Addre
 	}
 }
 
-// TODO: testing
-// Zeroes buffer bytes for headers
 uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp) {
 	uint32_t written = 0;
 	uint32_t size = 0;
@@ -109,8 +110,6 @@ uint32_t _create_headers(char* buff, const NInternet_Protocol ip, const NTranspo
 	return written;
 }
 
-// TODO: testing
-// Fills headers
 bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
 				   const TIP_Address_Container& source, const TIP_Address_Container& destination,
 				   const uint32_t message_length) {
@@ -155,8 +154,6 @@ bool _fill_headers(char* buff, const NInternet_Protocol ip, const NTransport_Pro
 	return true;
 }
 
-// TODO: testing
-// Calculates header checksums
 bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
 								 const TIP_Address_Container& source, const TIP_Address_Container& destination,
 								 const char* message, const uint32_t message_length) {
@@ -222,8 +219,6 @@ bool _calculate_header_checksums(char* buff, const NInternet_Protocol ip, const 
 	return true;
 }
 
-// TODO: testing
-// Creates headers, fills them and calculates checksums
 uint32_t _make_headers(char* buff, const NInternet_Protocol ip, const NTransport_Protocol tp,
 					   const TIP_Address_Container& source, const TIP_Address_Container& destination,
 					   const char* message, const uint32_t message_length) {
@@ -289,8 +284,6 @@ bool _verify_header_checksums(const char* headers, const NInternet_Protocol ip, 
 	}
 }
 
-// TODO: write
-// Parses IP header
 bool _parse_ip_header(const char* header_start, NInternet_Protocol& ip, NTransport_Protocol& tp,
 					  TIP_Address_Container& src, TIP_Address_Container& dst, uint32_t& ihl, uint32_t& total_length) {
 	const auto* bytes = reinterpret_cast<const uint8_t*>(header_start);
@@ -360,8 +353,7 @@ bool CINet_Socket::Compare_Incoming_Destination(const TIP_Address_Container& in_
 
 NINet_Socket_Errors CINet_Socket::Configure(const NInternet_Protocol internet, const NTransport_Protocol transport) {
 	if (flags & static_cast<uint8_t>(NINet_Socket_Flags::CONFIGURED))
-		return NINet_Socket_Errors::REPEATED_CALL; // Overwriting configuration is
-												   // not permitted
+		return NINet_Socket_Errors::REPEATED_CALL;
 
 	ip = internet;
 	tp = transport;
@@ -446,8 +438,7 @@ bool CINet_Socket::Close() {
 	return true;
 }
 
-// ============================ Socket Provider
-// ===================================
+// ============== Socket Provider ===============
 
 CINet_Socket_Provider::CINet_Socket_Provider() {
 	for (auto i = 0; i < INET_MAX_REGISTERED_SOCKETS; i++) {
