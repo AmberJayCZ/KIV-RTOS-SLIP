@@ -5,9 +5,10 @@
 #include <fs/filesystem.h>
 #include <process/spinlock.h>
 
-constexpr uint32_t INET_SOCKET_ERROR =
-	0xFFFFFFFF; // IFile calls on a TINet_Socket that return this value were erroneous
-constexpr uint32_t INET_MAX_REGISTERED_SOCKETS = 10; // Limit of sockets that can be registered in sINet_Socket_Provider
+// IFile calls on a TINet_Socket that return this value were erroneous
+constexpr uint32_t INET_SOCKET_ERROR = 0xFFFFFFFF;
+// Limit of sockets that can be registered in sINet_Socket_Provider
+constexpr uint32_t INET_MAX_REGISTERED_SOCKETS = 10;
 
 // Network socket status flags
 enum class NINet_Socket_Flags : uint8_t {
@@ -16,55 +17,51 @@ enum class NINet_Socket_Flags : uint8_t {
 	BOUND = 4, // Socket is bound to local interface
 	CONNECTED = 8, // Socket is connected to remote host
 
-	// IN_FULL 	= 32,	// Input buffer is full - TODO review if needed
-	// OUT_FULL 	= 64,	// Output buffer is full - TODO review if needed
 	ERROR = 128, // Last operation caused an error
 };
 
 // Network socket error codes
 enum class NINet_Socket_Errors : uint32_t {
 	OK = 0, // No errors
-	CONFIGURE_FAIL, // Configuration of socket failed
 	BIND_FAIL, // Binding to local interface failed
 	CONNECT_FAIL, // Connecting to remote endpoint failed
-	SEND_BUFF_OVERFLOW, // No write was performed - not enough space in outbound buffer - TODO review if needed
-	RECV_BUFF_OVERFLOW, // Inbound buffer overflowed - TODO review if needed
 	REPEATED_CALL // This method was already called once and cannot be called again
 };
 
 // Network socket class
 class CINet_Socket : public IFile {
 		protected:
-	NInternet_Protocol ip;
-	NTransport_Protocol tp;
-	NFile_Open_Mode mode;
-	TIP_Address_Container local_addr, remote_addr; // Container for arbitrary raw data, used with reinterpret_cast and
-												   // instance data to ascertain actual address type
-	uint8_t flags;
+	NInternet_Protocol ip; // Configured IP
+	NTransport_Protocol tp; // Configured TP
+	NFile_Open_Mode mode; // Configured file access mode
+	TIP_Address_Container local_addr; // Bound local address
+	TIP_Address_Container remote_addr; // Connected remote address
+	uint8_t flags; // Active socket flags
 
+	// Compares incoming source against remote address
 	bool Compare_Incoming_Source(const TIP_Address_Container& in_src) const;
 
+	// Compares incoming destination against local address
 	bool Compare_Incoming_Destination(const TIP_Address_Container& in_dst) const;
 
 		public:
 	CINet_Socket(NFile_Open_Mode mode);
 
-	// virtual ~CINet_Socket();
+	~CINet_Socket() = default;
 
-	// Sets the socket protocols. Socket configuration is permanent - once configured, the protocols cannot be changed
+	// Sets the socket protocols. Socket configuration is permanent
 	virtual NINet_Socket_Errors Configure(const NInternet_Protocol internet, const NTransport_Protocol transport);
 
-	// Binds socket to local address. Binding is permanent - once bound, local address cannot be changed
+	// Binds socket to local address. Binding is permanent
 	virtual NINet_Socket_Errors Bind(const TIP_Address_Container& local);
 
-	// Connects socket to remote address. Connecting is not permanent - once connected, the socket can be re-connected
-	// at will
+	// Connects socket to remote address. Connecting is not permanent
 	virtual NINet_Socket_Errors Connect(const TIP_Address_Container& remote);
 
 	// Sends num bytes from buff. Requires connected socket, returns number of bytes sent or  INET_SOCKET_ERROR on fail
 	virtual uint32_t Send(const char* buff, const uint32_t num);
 
-	// Sends num bytes from buff to addr. Returns INET_SOCKET_ERROR on fail
+	// Sends num bytes from buff to addr. Returns number of bytes sent or INET_SOCKET_ERROR on fail
 	virtual uint32_t Send_To(const char* buff, const uint32_t num, TIP_Address_Container& addr);
 
 	// Recieves at most num bytes into buff. Requires connected socket, returns number of bytes recieved or
@@ -74,35 +71,32 @@ class CINet_Socket : public IFile {
 	// Recieves at most num bytes from addr into buff. Returns number of bytes recieved or INET_SOCKET_ERROR on fail
 	virtual uint32_t Recv_From(char* buff, const uint32_t num, TIP_Address_Container& addr);
 
-	// Returns bitmap of NINet_Socket_Flags that are set in this socket
+	// Returns a bitmap of NINet_Socket_Flags that are set in this socket
 	uint8_t Flags() const;
 
 	// Tests if addr and tpv correspond to local bound address
 	bool Compare_Local_Bind(const TIP_Address_Container& addr, const NTransport_Protocol tpv) const;
 
-	// IFile implementation - all methods for future reference - TODO review which to implement / override
-
+	/**
+	 * \brief Reads from socket using IFile
+	 *
+	 * \param buffer input buffer
+	 * \param num length of data
+	 * \return uint32_t number of bytes read
+	 */
 	virtual uint32_t Read(char* buffer, uint32_t num) override;
 
-	// Sends num bytes from buff to remote address. Requires connected socket, returns INET_SOCKET_ERROR on fail
+	/**
+	 * \brief Writes to socket using IFile
+	 *
+	 * \param buffer output buffer
+	 * \param num length of data
+	 * \return uint32_t number of bytes written
+	 */
 	virtual uint32_t Write(const char* buffer, uint32_t num) override;
 
 	// Closes socket and un-registers it from control structs
 	virtual bool Close() override;
-
-	// virtual bool IOCtl(NIOCtl_Operation dir, void* ctlptr);
-
-	// virtual bool Wait(uint32_t count);
-
-	// virtual bool Try_Wait_All_Reserve(uint32_t count);
-
-	// virtual bool Wait_All_Acquire(uint32_t count);
-
-	// virtual uint32_t Notify(uint32_t count);
-
-	// virtual void Wait_Enqueue_Current();
-
-	// virtual bool Wait_Dequeue_Process(uint32_t pid);
 };
 
 class CINet_Socket_Provider {
