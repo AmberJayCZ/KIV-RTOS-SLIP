@@ -157,8 +157,6 @@ uint32_t SLIP_Encode(const char* data, const uint32_t data_len, char* buffer, co
 
 CSLIP_Socket::CSLIP_Socket(NFile_Open_Mode mode) : CINet_Socket(mode) {}
 
-// ~CSLIP_Socket() override;
-
 NINet_Socket_Errors CSLIP_Socket::Bind(const TIP_Address_Container& local) {
 	if (fsSLIP_Driver.Get_Socket(local, tp))
 		return NINet_Socket_Errors::BIND_FAIL;
@@ -172,23 +170,6 @@ NINet_Socket_Errors CSLIP_Socket::Bind(const TIP_Address_Container& local) {
 	return NINet_Socket_Errors::OK;
 }
 
-uint32_t CSLIP_Socket::Send(const char* buff, const uint32_t num) {
-	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::CONNECTED)))
-		return INET_SOCKET_ERROR;
-
-	return Send_To(buff, num, remote_addr);
-}
-
-/**
- * \brief Sends one UDP datagram through the SLIP driver.
- * \param buff UDP payload bytes.
- * \param num Payload length.
- * \param addr Destination endpoint.
- * \return Number of payload bytes accepted, or INET_SOCKET_ERROR on failure.
- * \remark The destination is taken from addr; Send() passes the configured remote endpoint.
- * \remark Header encoding, payload encoding and queueing happen before the UART is pumped, so a small datagram is
- * transmitted in one step.
- */
 uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address_Container& addr) {
 	if (mode == NFile_Open_Mode::Read_Only)
 		return INET_SOCKET_ERROR;
@@ -248,13 +229,6 @@ uint32_t CSLIP_Socket::Send_To(const char* buff, const uint32_t num, TIP_Address
 	// A truncated encoding means the frame was never terminated, so the peer
 	// cannot decode it - report the failure instead of pretending success.
 	return finished ? num : INET_SOCKET_ERROR;
-}
-
-uint32_t CSLIP_Socket::Recv(char* buff, const uint32_t num) {
-	if (!(flags & static_cast<uint8_t>(NINet_Socket_Flags::CONNECTED)))
-		return INET_SOCKET_ERROR;
-
-	return Recv_From(buff, num, remote_addr);
 }
 
 /**
@@ -342,7 +316,7 @@ uint32_t CSLIP_Socket::Recv_From(char* buff, const uint32_t num, TIP_Address_Con
 	return copy_len;
 }
 
-/* Driver uses this to write into recv_buff */
+// Driver uses this to write into recv_buff
 uint32_t CSLIP_Socket::Buffer_Write(const char* buff, const uint32_t num) {
 	if (num > recv_buff.Space())
 		return 0; /* No data written if it would not fit */
@@ -366,12 +340,6 @@ void CSLIP_Socket::Discard_Bytes(uint32_t count) {
 		count -= removed;
 	}
 }
-
-// IFile implementation - all methods for future reference
-
-// uint32_t Read(char* buffer, uint32_t num) override;
-
-// uint32_t Write(const char* buffer, uint32_t num) override;
 
 bool CSLIP_Socket::Close() {
 	CINet_Socket::Close();
@@ -415,18 +383,6 @@ bool CSLIP_Socket::IOCtl(NIOCtl_Operation dir, void* ctlptr) {
 
 	return true;
 }
-
-// bool Wait(uint32_t count) override;
-
-// bool Try_Wait_All_Reserve(uint32_t count) override;
-
-// bool Wait_All_Acquire(uint32_t count) override;
-
-// uint32_t Notify(uint32_t count) override;
-
-// void Wait_Enqueue_Current() override;
-
-// bool Wait_Dequeue_Process(uint32_t pid) override;
 
 // ========================================= SLIP Driver ======================================
 
