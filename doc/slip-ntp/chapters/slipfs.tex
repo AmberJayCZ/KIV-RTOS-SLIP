@@ -1,1 +1,19 @@
 \chapter{SLIP Filesystem}
+
+SLIP filesystem je dostupný na cestě \command{"DEV:slip"}. Původním plánem bylo umožnit konfiguraci otevíraného socketu pomocí \uv{adresářů} v cestě, nicméně kvůli problémům v parsování a komplikovanému řízení v případě chyby byla tato možnost během vývoje odebrána. Filesystem driver při otevření libovolné cesty vytvoří základní SLIP socket bez konfigurace. Implementována je standardní varianta SLIP specifikovaná v RFC 1055.
+
+\section{Kruhová fronta}
+
+Šablonová třída \command{NonBlocking_Circular_Buffer_Queue} poskytuje synchronizovanou kruhovou frontu daného typu. Specializace pro \command{uint8_t} se používá ve SLIP driveru a instancích SLIP socketů, velikost fronty driveru je určena pomocí konstanty \command{SLIP_DR_OUT_BUFF_SIZE}, u fronty pro sockety je to \command{SLIP_SO_INP_BUFF_SIZE}.
+
+Fronta obsahuje \command{spinlock} pro synchronizaci přístupu, poskytuje metody \command{Put() / Multi_Put()} pro přidání jednoho či více prvků do fronty a metody \command{Remove() / Multi_Remove()} pro odebírání prvků z fronty.
+
+\section{SLIP socket}
+
+Třída \command{CSLIP_Socket} je implementací varianty socketu pro SLIP. Nahrazuje metody \command{Recv_From()} a \command{Send_To()} obecného socketu vlastním kódem, který komunikuje se SLIP driverem. Pro konfiguraci socketu je možné využít metod bázového socketu nebo volání \command{IOCtl()} se strukturou \command{TSLIP_Socket_Config}. 
+
+Socket má vnitřní frontu příchozích zpráv, ve které se hromadí zprávy i s rámci (tedy IP hlavička, hlavička transportního protokolu a data). Velikost fronty určuje konstanta \command{SLIP_SO_INP_BUFF_SIZE}. Při odeslání zprávy socket vytvoří hlavičky, následně je a data zakóduje a celý blok naráz vloží do odchozí fronty driveru.
+
+\section{SLIP driver}
+
+SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implementuje rozhraní \command{IFilesystem_Driver}. Podobně jako \nameref{sec:sockprov} má interní pole instancí SLIP socketů, jehož velikost je dána konstantou \command{SLIP_MAX_BOUND_SOCKETS}. Také poskytuje metody pro registraci a odebrání SLIP socketu. Driver je stavový a dekódování přijatých dat probíhá \uv{on-demand} - při každém příjmu dat přes socket se přečte a dekóduje celý obsah příchozího UART bufferu, kde jsou následně zprávy rozděleny podle SLIP rámců a předány do bufferů jednotlivých socketů. Driver také shromažďuje odchozí zprávy ze socketů v kruhové frontě a nárazově je odesílá přes UART. Velikost odchozí fronty určuje konstanta \command{SLIP_DR_OUT_BUFF_SIZE}.

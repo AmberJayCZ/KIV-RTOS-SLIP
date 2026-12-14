@@ -1,1 +1,10 @@
-\chapter{Architectura}
+\chapter{Architektura}
+
+Návrh síťového rozhraní staví na existujícím rozhraní souborového systému. Obecný síťový socket poskytuje nadstavbu nad rozhraním souboru, kterou lze využít pro konkrétní aplikace. SLIP socket je specializací socketu, který využívá UART pro síťovou komunikaci. SLIP sockety komunikují se SLIP driverem, ten zprostředkovává samotnou komunikaci po sériové lince a poskytuje uživatelskému kódu přístup k síťovým prostředkům.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.9\textwidth]{img/schema.png}
+    \caption{Schéma vysokoúrovňového návrhu síťové architektury}
+    \label{fig:arch}
+\end{figure}
