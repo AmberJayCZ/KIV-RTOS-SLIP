@@ -1,1 +1,29 @@
 \chapter{Síťová vrstva}
+
+Zadání specifikuje podporu minimalistických implementací protokolů IPv4 a UDP. Síťová architektura práce je designována tak, aby v budoucnu bylo možné přidat podporu dalších internetových a transportních protokolů.
+
+\section{Protokoly}
+
+IPv4 hlavičky mají pevnou velikost 20 bytů, volitelné Options nejsou podporovány a pakety, které je obsahují, jsou ignorovány. UDP hlavičky jsou implementovány v plném rozsahu.
+
+\section{Kontejner IP adres}
+
+Typ \command{TIP_Address_Container} je obecná struktura pro práci s IP adresami u socketů. Obsahuje port, verzi IP a pole bytů pro adresu. Skutečná uložená adresa musí odpovídat deklarované verzi IP, driver verzi IP považuje za autoritativní. 
+
+\section{Socket}
+
+Třída \command{CINet_Socket} poskytuje bázovou implementaci socketu rozšiřující \command{IFile}. Funkce implementovaných socketů jsou inspirovány běžně používaným rozhraním BSD s tím, že je možné vytvořit socket pro čtení a zápis, pouze pro čtení nebo pouze k zápisu. \command{Configure()} trvale nastaví verzi IP a transportní protokol, \command{Bind()} a \command{Connect()} nastaví lokální a cílovou adresu. Pro příjem, resp. odesílání zpráv jsou k dispozici funkce \command{Recv() / Recv_From()}, resp. \command{Send() / Send_To()}. Souborové metody \command{Read()} a \command{Write()} jsou mapovány na \command{Recv()} a \command{Send()}. Sockety také poskytují funkci \command{Compare_Local_Bind()}, která otestuje jestli předaná adresa a transportní protokol odpovídá konfiguraci socketu, využívá se při vázání socketu a při přijímání dat. Volání \command{Close()} socket uzavře.
+
+Funkce \command{IFile} s návratovým typem \command{uint32_t} mohou vrátit \command{INET_SOCKET_ERROR}. Tato hodnota indikuje, že při provádění operace došlo k chybě. Funkce specifické socketům mohou vracet hodnoty \command{INet_Socket_Errors}, ty poskytují dodatečné informace o konkrétním zdroji problému.
+
+\section{Socket provider}\label{sec:sockprov}
+
+Provider shromažďuje sockety od konkrétních síťových driverů, má svoji globální instanci \command{sINet_Socket_Provider}. Krom toho, že specifické implementace socketů poskytuje pod společným rozhraním zároveň zajišťuje, že žádné dva sockety nejsou vázané na stejnou lokální adresu. Pokud je zavolán \command{Bind()} nad socketem, jehož adresa je již obsazená, registrace socketu je neúspěšná.
+
+Konstanta \command{INET_MAX_REGISTERED_SOCKETS} udává velikost vnitřního pole provideru a tedy i maximální počet socketů, které provider může kdykoliv spravovat. V případě dosažení tohoto limitu je každý pokus o registraci socketu odmítnut, na což musí konkrétní driver reagovat odstraněním socketu ze svých kontrolních struktur. Při volání \command{Close()} nad registrovaným socketem je socket odstraněn z provideru a konkrétního driveru a jeho slot je dostupný pro registraci jiného socketu. 
+
+Registrace socketu je realizována voláním \command{Register_Socket()}, zatímco odstranění socketu se provádí přes \command{Unregister_Socket()}. Provider také umožňuje vyhledat registrovaný socket podle adresy a transportního protokolu.
+
+\section{Pomocné funkce}
+
+Síťové rozhraní poskytuje další funkce mimo definované třídy. Ty, které začínají podtržítkem, jsou určené pro potřeby síťových driverů a neměly by být volány vnějším kódem. \command{Get_Addr_Container()} lze použít pro vytvoření inicializovaného adresního kontejneru, \command{HToN_Port()} prohazuje byty 16b čísla a \command{Compare_Addresses()} slouží k porovnání adres. 
