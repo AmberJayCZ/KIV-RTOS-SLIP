@@ -5,7 +5,10 @@ Ověření probíhá na \product{Raspberry Pi} a na hostiteli s operačním syst
 
 Během vývoje jsme ověření opakovali automatickými skripty i ručně.
 Nejprve jsme použili simulovaný NTP server v Pythonu, později
-skutečný server \product{chrony}.
+skutečný server \product{chrony}.\footnote{Automatické skripty používaly
+	odpovídač, který rámce z \texttt{sl0} četl přes \texttt{AF\_PACKET}
+	a odpovědi posílal běžným UDP socketem. Vázaný UDP socket totiž
+přijímané rámce na \texttt{sl0} neviděl.}
 
 \begin{figure}[htp]
 	\centering

@@ -21,7 +21,9 @@ uživatelský kód soubor a nejsou potřeba nová systémová volání.
 Konfigurace socketu používá \command{IOCtl()} se strukturou. Obecné
 socketové a adresní funkce jsou oddělené od linkové vrstvy v SLIP
 driveru, což umožňuje později přidat další drivery. Provider navíc
-zajišťuje, že lokální adresa je vždy vázaná jen jednou.
+zajišťuje, že lokální adresa je vždy vázaná jen jednou.\footnote{Přístup
+	ke sdíleným strukturám provideru i SLIP driveru chráníme kernelovým
+spinlockem.}
 
 SLIP driver nemá vlastní kernelový task. Příjem i odesílání posouvá
 \command{Run_Driver_Step()} volaný ze socketových operací, pro

@@ -36,5 +36,5 @@ Síťové rozhraní poskytuje další funkce mimo definované třídy. Ty, kter�
 
 Hlavičky se sestavují a parsují po bytech a slova pro kontrolní součty se čtou bez přetypování na struktury. Tím se vyhneme nezarovnaným přístupům na ARM, které mohou vyvolat data abort.
 
-Kontrolní součet IPv4 se vždy počítá i ověřuje. Kontrolní součet UDP je ve výchozím stavu nulový, což je pro IPv4 přípustné a pro minimum stačí, při příjmu se neověřuje. Definováním \command{SLIP_UDP_CHECKSUMS} lze zapnout jeho výpočet přes pseudo-hlavičku, hlavičku UDP a data.
+Kontrolní součet IPv4 se vždy počítá i ověřuje. Kontrolní součet UDP je ve výchozím stavu nulový, což je pro IPv4 přípustné a pro minimum stačí, při příjmu se neověřuje. Definováním \command{SLIP_UDP_CHECKSUMS} lze zapnout jeho výpočet přes pseudo-hlavičku, hlavičku UDP a data.\footnote{Volitelný výpočet UDP kontrolního součtu byl v průběhu vývoje problematický. Přestože je nyní implementován, nedoporučujeme jej zapínat, ověřená konfigurace používá nulový kontrolní součet UDP, který je pro IPv4 platný.}
 

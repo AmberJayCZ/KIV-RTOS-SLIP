@@ -1,22 +1,20 @@
 \chapter{SLIP Filesystem}
 
-SLIP filesystem je dostupný na cestě \command{"DEV:slip"}. Původním plánem bylo umožnit konfiguraci otevíraného socketu pomocí \uv{adresářů} v cestě, nicméně kvůli problémům v parsování a komplikovanému řízení v případě chyby byla tato možnost během vývoje odebrána. Filesystem driver při otevření libovolné cesty vytvoří základní SLIP socket bez konfigurace. Implementována je standardní varianta SLIP specifikovaná v RFC 1055.
+SLIP filesystem je dostupný na cestě \command{"DEV:slip"}. Původním plánem bylo umožnit konfiguraci otevíraného socketu pomocí \uv{adresářů} v cestě, nicméně kvůli problémům v parsování a komplikovanému řízení v případě chyby byla tato možnost během vývoje odebrána. Filesystem driver při otevření libovolné cesty vytvoří základní SLIP socket bez konfigurace. Implementována je standardní varianta SLIP specifikovaná v RFC 1055.\footnote{Původně se parametry měly zadávat ve složkách cesty pod \texttt{DEV:slip}, tedy verze IP s transportním protokolem, lokální adresa s portem a vzdálená adresa s portem.}
 
 \section{Kruhová fronta}
 
 Šablonová třída \command{NonBlocking_Circular_Buffer_Queue} poskytuje synchronizovanou kruhovou frontu daného typu. Specializace pro \command{uint8_t} se používá ve SLIP driveru a instancích SLIP socketů, velikost fronty driveru je určena pomocí konstanty \command{SLIP_DR_OUT_BUFF_SIZE}, u fronty pro sockety je to \command{SLIP_SO_INP_BUFF_SIZE}.
 
-Fronta obsahuje \command{spinlock} pro synchronizaci přístupu, poskytuje metody \command{Put() / Multi_Put()} pro přidání jednoho či více prvků do fronty a metody \command{Remove() / Multi_Remove()} pro odebírání prvků z fronty.
+Fronta obsahuje \command{spinlock} pro synchronizaci přístupu, poskytuje metody \command{Put() / Multi_Put()} pro přidání jednoho či více prvků do fronty a metody \command{Remove() / Multi_Remove()} pro odebírání prvků z fronty.\footnote{V odchozí frontě driveru používáme jednobytové \texttt{Put()} a \texttt{Remove()}. Částečné operace \texttt{Multi\_Put()} a \texttt{Multi\_Remove()} se při souběhu mohou zacyklit, pokud se neshodne počet volných prvků.}
 
 \section{SLIP socket}
 
 Třída \command{CSLIP_Socket} je implementací varianty socketu pro SLIP. Nahrazuje metody \command{Recv_From()} a \command{Send_To()} obecného socketu vlastním kódem, který komunikuje se SLIP driverem. Pro konfiguraci socketu je možné využít metod bázového socketu nebo volání \command{IOCtl()} se strukturou \command{TSLIP_Socket_Config}. Pole \command{has_local} a \command{has_remote} určují, zda se nastaví lokální adresa, cílová adresa, nebo obě, porty se zadávají v hostitelském pořadí. Socket lze otevřít pro čtení a zápis, jen pro čtení nebo jen pro zápis.
 
-Socket má vnitřní frontu příchozích zpráv, ve které se hromadí zprávy i s rámci (tedy IP hlavička, hlavička transportního protokolu a data). Velikost fronty určuje konstanta \command{SLIP_SO_INP_BUFF_SIZE}. Při odeslání zprávy socket vytvoří hlavičky, následně je a data zakóduje a celý blok naráz vloží do odchozí fronty driveru. Kódování používá značky \command{END (0xC0)} a \command{ESC (0xDB)} podle \product{RFC 1055}, komprimovaná varianta CSLIP není podporována.
+Socket má vnitřní frontu příchozích zpráv, ve které se hromadí zprávy i s rámci (tedy IP hlavička, hlavička transportního protokolu a data). Velikost fronty určuje konstanta \command{SLIP_SO_INP_BUFF_SIZE}. Při odeslání zprávy socket vytvoří hlavičky, následně je a data zakóduje a celý blok naráz vloží do odchozí fronty driveru. Kódování používá značky \command{END (0xC0)} a \command{ESC (0xDB)} podle \product{RFC 1055}, komprimovaná varianta CSLIP není podporována.\footnote{\texttt{Send\_To()} vrací počet datových bytů, které se podařilo zakódovat a zařadit k odeslání, nikoli délku celého zakódovaného rámce.}
 
 \section{SLIP driver}
-
-SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implementuje rozhraní \command{IFilesystem_Driver}. Podobně jako \nameref{sec:sockprov} má interní pole instancí SLIP socketů, jehož velikost je dána konstantou \command{SLIP_MAX_BOUND_SOCKETS}. Také poskytuje metody pro registraci a odebrání SLIP socketu. Driver je stavový a dekódování přijatých dat probíhá \uv{on-demand}, při každém příjmu dat přes socket se přečte a dekóduje celý obsah příchozího UART bufferu, kde jsou následně zprávy rozděleny podle SLIP rámců a předány do bufferů jednotlivých socketů. Driver také shromažďuje odchozí zprávy ze socketů v kruhové frontě a nárazově je odesílá přes UART. Velikost odchozí fronty určuje konstanta \command{SLIP_DR_OUT_BUFF_SIZE}.
 
 \begin{figure}[htp]
 	\centering
@@ -26,5 +24,7 @@ SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implement
 	\label{fig:slip-state}
 \end{figure}
 
-Stavový automat příjmu si drží kontext mezi jednotlivými čteními UARTu, takže rámec rozdělený do více bloků se dekóduje celý. Po ukončení rámce driver ověří délky hlaviček IPv4/UDP a kontrolní součet IPv4 a podle cílové adresy vybere vázaný socket, poškozený rámec zahodí celý. Příjem i odesílání posouvá \command{Run_Driver_Step()} volaný ze socketových operací a po každém kroku vysype odchozí frontu do UARTu. Driver otevírá \command{DEV:uart/0} a nastavuje 115200~bit/s, 8 bitů, bez parity a bez blokování.
+SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implementuje rozhraní \command{IFilesystem_Driver}. Podobně jako \nameref{sec:sockprov} má interní pole instancí SLIP socketů, jehož velikost je dána konstantou \command{SLIP_MAX_BOUND_SOCKETS}. Také poskytuje metody pro registraci a odebrání SLIP socketu. Driver je stavový a dekódování přijatých dat probíhá \uv{on-demand}, při každém příjmu dat přes socket se přečte a dekóduje celý obsah příchozího UART bufferu, kde jsou následně zprávy rozděleny podle SLIP rámců a předány do bufferů jednotlivých socketů. Driver také shromažďuje odchozí zprávy ze socketů v kruhové frontě a nárazově je odesílá přes UART. Velikost odchozí fronty určuje konstanta \command{SLIP_DR_OUT_BUFF_SIZE}.
+
+Stavový automat příjmu si drží kontext mezi jednotlivými čteními UARTu, takže rámec rozdělený do více bloků se dekóduje celý. Po ukončení rámce driver ověří délky hlaviček IPv4/UDP a kontrolní součet IPv4 a podle cílové adresy vybere vázaný socket, poškozený rámec zahodí celý.\footnote{Při odmítnutí rámce odstraníme z fronty socketu i jeho zbývající byty, aby další příjem nezačínal uprostřed dat a nedošlo k rozsynchronizování.} Příjem i odesílání posouvá \command{Run_Driver_Step()} volaný ze socketových operací a po každém kroku vysype odchozí frontu do UARTu. Driver otevírá \command{DEV:uart/0} a nastavuje 115200~bit/s, 8 bitů, bez parity a bez blokování.\footnote{\texttt{DEV:uart/0} a \texttt{DEV:oled} vlastní výhradně SLIP driver a \texttt{ntp\_task}.}
 
