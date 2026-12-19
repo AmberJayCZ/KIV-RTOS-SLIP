@@ -2,20 +2,27 @@
 hide empty description
 
 state "Sběr rámce" as Collecting
+Collecting : jiný byte → přidat do rámce
+Collecting : END (0xC0) bez dat → reset
+
 state "Escapovaný byte" as Escaped
-state "Zahazování" as Ignored
+Escaped : ESC_END (0xDC) → přidat END
+Escaped : ESC_ESC (0xDD) → přidat ESC
+Escaped : END (0xC0) → zrušit rámec
+
+state "Ignorování rámce" as Ignored
+Ignored : jiný byte → ignorovat
+
+state "Zpracování rámce" as Processing
+Processing : Process_Frame()
 
 [*] --> Collecting
-
-Collecting --> Collecting : jiný byte (append do rx_frame)
-Collecting --> Escaped : ESC
-Collecting --> Ignored : rx_frame plný
-Collecting --> [*] : END (validní rámec)
-
-Escaped --> Collecting : ESC_END (append END)\nESC_ESC (append ESC)\nEND (zrušit rámec)
-Escaped --> Ignored : neznámý byte
-
-Ignored --> Ignored : jiný byte
-Ignored --> Collecting : END (reset)
-
+Collecting --> Escaped : ESC (0xDB)
+Collecting --> Processing : END (0xC0) s daty
+Collecting --> Ignored : přetečení rámce
+Escaped --> Collecting : zpět do sběru
+Escaped --> Ignored : jiný byte
+Ignored --> Collecting : END (0xC0), reset
+Processing --> [*] : úspěch
+Processing --> Collecting : neúspěch (reset)
 @enduml
