@@ -1,0 +1,20 @@
+@startuml
+hide empty members
+
+interface IFile
+interface IFilesystem_Driver
+
+class     Socket_Provider
+abstract  INet_Socket
+
+class     SLIP_Socket
+class     SLIP_Driver        <<singleton>>
+
+IFile              <|.d. INet_Socket
+INet_Socket        o-r-  Socket_Provider
+INet_Socket        <|-d- SLIP_Socket
+
+IFilesystem_Driver <|.. SLIP_Driver : "DEV:slip"
+
+SLIP_Driver .. SLIP_Socket
+@enduml

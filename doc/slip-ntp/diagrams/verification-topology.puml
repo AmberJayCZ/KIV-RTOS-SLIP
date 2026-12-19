@@ -1,0 +1,27 @@
+@startuml
+
+rectangle "USB-UART adaptér" as Adapter
+
+rectangle "Raspberry Pi" as Pi {
+  interface "MiniUART 115200 8N1" as UART
+  component "ntp_task" as Task
+  component "SLIP driver" as Slip
+  Task <-d-> Slip : DEV:slip
+  Slip -r- UART
+}
+
+
+UART -r- Adapter : GPIO14 TXD\nGPIO15 RXD\nGND
+
+
+rectangle "Linux host" as Host {
+  interface "sl0\n192.168.0.1/24" as Sl0
+  component "chronyd" as Ntp
+  component "tcpdump" as Capture
+  Sl0 <-u-> Ntp : 192.168.0.1:123
+  Sl0 -r-> Capture
+}
+
+Adapter -l- Sl0 : /dev/ttyUSB0\nslattach -p slip
+
+@enduml

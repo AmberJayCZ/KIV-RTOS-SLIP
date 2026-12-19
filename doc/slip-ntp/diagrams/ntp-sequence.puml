@@ -1,0 +1,23 @@
+@startuml
+autonumber
+participant "NTP Task" as Task
+participant "SLIP socket" as Sock
+participant "SLIP driver" as Driver
+participant "MiniUART" as UART
+participant "NTP Host" as Host
+
+Task -> Sock : open("DEV:slip") + IOCtl(config)
+Sock -> Driver : Bind / Register_Socket
+Task -> Sock : write(request, 48 B)
+Sock -> Sock : IPv4/UDP hlavičky\nkontrolní součet IPv4\nSLIP kódování
+Sock -> Driver : Send_Message()
+Driver -> UART : odeslání fronty
+UART -> Host : UDP 12345 -> 123
+Host --> UART : UDP 123 -> 12345
+UART --> Driver : příjem dat
+Driver -> Driver : dekódování a validace rámce
+Driver -> Sock : uložení rámce do recv_buff
+Task -> Sock : read(response)
+Sock -> Task : UDP payload (48 B)
+Task -> Task : validace a převod T3 na UTC
+@enduml

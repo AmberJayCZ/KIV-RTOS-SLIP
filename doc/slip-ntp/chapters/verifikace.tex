@@ -1,1 +1,18 @@
 \chapter{Verifikace}
+
+
+Ověření probíhá na Raspberry Pi s kernelovým obrazem \command{sources/build/kernel.img} a na hostiteli s operačním systémem \product{Linux}. GPIO14 (TXD) se propojí s RXD USB-UART adaptéru, GPIO15 (RXD) s TXD a GND s GND.
+
+\begin{figure}[htp]
+	\centering
+	\includegraphics[width=0.8\linewidth,height=0.5\textheight,
+	keepaspectratio]{img/generated/verification-topology}
+	\caption{Topologie ověřovacího zapojení}
+	\label{fig:verification-topology}
+\end{figure}
+
+
+Na hostiteli se sériový port připojí jako neskomprimovaný SLIP rychlostí 115200~bit/s příkazem \command{slattach -L -p slip -s 115200 /dev/ttyUSB0}, rozhraní \command{sl0} se nastaví na \command{192.168.0.1/24} a zapne se. Potom se na adrese \command{192.168.0.1} a portu UDP 123 spustí NTP odpovídač.
+
+Raspberry Pi se resetuje a na OLED se sledují stavové hlášky při otevírání a konfiguraci \command{DEV:slip}. Po úspěchu se vypíše datum \command{YYYY-MM-DD} a čas \command{HH:MM:SS UTC}, který se porovná s časem hostitele. Volitelně lze na hostiteli zachytit provoz příkazem \command{tcpdump -i sl0 -nn 'udp port 123'}: požadavek z \command{192.168.0.2:12345} na \command{192.168.0.1:123} a odpověď opačným směrem musí mít správný kontrolní součet IPv4 a odpověď musí vracet původní timestamp požadavku. Po ověření se rozhraní \command{sl0} odstraní příkazem \command{ip link del sl0}.
+

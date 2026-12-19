@@ -1,10 +1,29 @@
 \chapter{Architektura}
 
-Návrh síťového rozhraní staví na existujícím rozhraní souborového systému. Obecný síťový socket poskytuje nadstavbu nad rozhraním souboru, kterou lze využít pro konkrétní aplikace. SLIP socket je specializací socketu, který využívá UART pro síťovou komunikaci. SLIP sockety komunikují se SLIP driverem, ten zprostředkovává samotnou komunikaci po sériové lince a poskytuje uživatelskému kódu přístup k síťovým prostředkům.
+Návrh síťového rozhraní staví na existujícím rozhraní souborového
+systému. Obecný síťový socket poskytuje nadstavbu nad rozhraním
+souboru, kterou lze využít pro konkrétní aplikace. SLIP socket je
+specializací socketu, který využívá UART pro síťovou komunikaci. SLIP
+sockety komunikují se SLIP driverem, ten zprostředkovává samotnou
+komunikaci po sériové lince a poskytuje uživatelskému kódu přístup k
+síťovým prostředkům.
 
-\begin{figure}
-    \centering
-    \includegraphics[width=0.9\textwidth]{img/schema.png}
-    \caption{Schéma vysokoúrovňového návrhu síťové architektury}
-    \label{fig:arch}
+\begin{figure}[ht]
+	\centering
+	\includegraphics[width=0.8\linewidth,height=0.6\textheight,
+	keepaspectratio]{img/generated/socket-arch}
+	\caption{Schéma vysokoúrovňového návrhu síťové architektury}
+	\label{fig:arch}
 \end{figure}
+
+Řešení záměrně staví na rozhraní \command{IFile}, takže socket je pro
+uživatelský kód soubor a nejsou potřeba nová systémová volání.
+Konfigurace socketu používá \command{IOCtl()} se strukturou. Obecné
+socketové a adresní funkce jsou oddělené od linkové vrstvy v SLIP
+driveru, což umožňuje později přidat další drivery. Provider navíc
+zajišťuje, že lokální adresa je vždy vázaná jen jednou.
+
+SLIP driver nemá vlastní kernelový task. Příjem i odesílání posouvá
+\command{Run_Driver_Step()} volaný ze socketových operací, pro
+jednoduchý scénář s jedním klientem to stačí a odpadá plánování další
+úlohy. Nevýhodou je, že bez volání socketu se data nezpracují.

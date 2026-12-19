@@ -8,7 +8,7 @@ IPv4 hlavičky mají pevnou velikost 20 bytů, volitelné Options nejsou podporo
 
 \section{Kontejner IP adres}
 
-Typ \command{TIP_Address_Container} je obecná struktura pro práci s IP adresami u socketů. Obsahuje port, verzi IP a pole bytů pro adresu. Skutečná uložená adresa musí odpovídat deklarované verzi IP, driver verzi IP považuje za autoritativní. 
+Typ \command{TIP_Address_Container} je obecná struktura pro práci s IP adresami u socketů. Obsahuje port, verzi IP a pole bytů pro adresu. Skutečná uložená adresa musí odpovídat deklarované verzi IP, driver verzi IP považuje za autoritativní. Příznak \command{_nbo} rozlišuje síťové pořadí bytů, porty se převádějí funkcí \command{HToN_Port()}.
 
 \section{Socket}
 
@@ -27,3 +27,10 @@ Registrace socketu je realizována voláním \command{Register_Socket()}, zatím
 \section{Pomocné funkce}
 
 Síťové rozhraní poskytuje další funkce mimo definované třídy. Ty, které začínají podtržítkem, jsou určené pro potřeby síťových driverů a neměly by být volány vnějším kódem. \command{Get_Addr_Container()} lze použít pro vytvoření inicializovaného adresního kontejneru, \command{HToN_Port()} prohazuje byty 16b čísla a \command{Compare_Addresses()} slouží k porovnání adres. 
+
+\section{Implementační rozhodnutí}
+
+Hlavičky se sestavují a parsují po bytech a slova pro kontrolní součty se čtou bez přetypování na struktury. Tím se vyhneme nezarovnaným přístupům na ARM, které mohou vyvolat data abort.
+
+Kontrolní součet IPv4 se vždy počítá i ověřuje. Kontrolní součet UDP je ve výchozím stavu nulový, což je pro IPv4 přípustné a pro minimum stačí, při příjmu se neověřuje. Definováním \command{SLIP_UDP_CHECKSUMS} lze zapnout jeho výpočet přes pseudo-hlavičku, hlavičku UDP a data.
+

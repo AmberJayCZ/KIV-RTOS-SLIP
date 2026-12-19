@@ -1,1 +1,16 @@
 \chapter{NTP Task}
+
+Task \command{ntp_task} je minimální NTPv4 klient nad \command{DEV:slip}. Po otevření zařízení nakonfiguruje socket voláním \command{IOCtl()} na lokální adresu \command{192.168.0.2:12345} a server \command{192.168.0.1:123}. Adresy jsou pevné v kódu, protože zadání nepředpokládá více serverů.
+
+\begin{figure}[htp]
+	\centering
+	\includegraphics[width=0.9\linewidth,height=0.6\textheight,
+	keepaspectratio]{img/generated/ntp-sequence}
+	\caption{Průběh dotazu NTP přes SLIP}
+	\label{fig:ntp-seq}
+\end{figure}
+
+Požadavek má 48 bytů a v poli transmit timestamp nese hodnotu systémového čítače. Odpověď musí mít režim serveru, verzi 3 nebo 4, stratum 1 až 15 a v poli origin vrátit stejný timestamp. Klient jako čas použije přímo serverový transmit timestamp (T3) a převede ho na civilní datum a čas UTC. Výpočet offsetu a zpoždění není potřeba, protože úloha jen zobrazuje aktuální čas.
+
+Časovač běží na 1~MHz s předděličkou 128, tedy 7812,5 tiků za sekundu, intervaly se proto počítají zlomkem \command{15625/2}, aby displej nezaostával. Po úspěšné synchronizaci se displej obnovuje po sekundě a dotaz na server se opakuje po minutě, při neúspěchu se klient ptá po dvou sekundách. Při startu i chybě vypisuje stav na OLED. Při selhání inicializace task zůstane blokovaný v \command{sleep(Indefinite)}, aby chyba byla vidět na displeji.
+

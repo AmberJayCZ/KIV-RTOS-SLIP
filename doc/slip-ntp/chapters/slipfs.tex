@@ -10,10 +10,21 @@ Fronta obsahuje \command{spinlock} pro synchronizaci přístupu, poskytuje metod
 
 \section{SLIP socket}
 
-Třída \command{CSLIP_Socket} je implementací varianty socketu pro SLIP. Nahrazuje metody \command{Recv_From()} a \command{Send_To()} obecného socketu vlastním kódem, který komunikuje se SLIP driverem. Pro konfiguraci socketu je možné využít metod bázového socketu nebo volání \command{IOCtl()} se strukturou \command{TSLIP_Socket_Config}. 
+Třída \command{CSLIP_Socket} je implementací varianty socketu pro SLIP. Nahrazuje metody \command{Recv_From()} a \command{Send_To()} obecného socketu vlastním kódem, který komunikuje se SLIP driverem. Pro konfiguraci socketu je možné využít metod bázového socketu nebo volání \command{IOCtl()} se strukturou \command{TSLIP_Socket_Config}. Pole \command{has_local} a \command{has_remote} určují, zda se nastaví lokální adresa, cílová adresa, nebo obě, porty se zadávají v hostitelském pořadí. Socket lze otevřít pro čtení a zápis, jen pro čtení nebo jen pro zápis.
 
-Socket má vnitřní frontu příchozích zpráv, ve které se hromadí zprávy i s rámci (tedy IP hlavička, hlavička transportního protokolu a data). Velikost fronty určuje konstanta \command{SLIP_SO_INP_BUFF_SIZE}. Při odeslání zprávy socket vytvoří hlavičky, následně je a data zakóduje a celý blok naráz vloží do odchozí fronty driveru.
+Socket má vnitřní frontu příchozích zpráv, ve které se hromadí zprávy i s rámci (tedy IP hlavička, hlavička transportního protokolu a data). Velikost fronty určuje konstanta \command{SLIP_SO_INP_BUFF_SIZE}. Při odeslání zprávy socket vytvoří hlavičky, následně je a data zakóduje a celý blok naráz vloží do odchozí fronty driveru. Kódování používá značky \command{END (0xC0)} a \command{ESC (0xDB)} podle \product{RFC 1055}, komprimovaná varianta CSLIP není podporována.
 
 \section{SLIP driver}
 
-SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implementuje rozhraní \command{IFilesystem_Driver}. Podobně jako \nameref{sec:sockprov} má interní pole instancí SLIP socketů, jehož velikost je dána konstantou \command{SLIP_MAX_BOUND_SOCKETS}. Také poskytuje metody pro registraci a odebrání SLIP socketu. Driver je stavový a dekódování přijatých dat probíhá \uv{on-demand} - při každém příjmu dat přes socket se přečte a dekóduje celý obsah příchozího UART bufferu, kde jsou následně zprávy rozděleny podle SLIP rámců a předány do bufferů jednotlivých socketů. Driver také shromažďuje odchozí zprávy ze socketů v kruhové frontě a nárazově je odesílá přes UART. Velikost odchozí fronty určuje konstanta \command{SLIP_DR_OUT_BUFF_SIZE}.
+SLIP filesystem používá SLIP driver \command{fsSLIP_Driver}, který implementuje rozhraní \command{IFilesystem_Driver}. Podobně jako \nameref{sec:sockprov} má interní pole instancí SLIP socketů, jehož velikost je dána konstantou \command{SLIP_MAX_BOUND_SOCKETS}. Také poskytuje metody pro registraci a odebrání SLIP socketu. Driver je stavový a dekódování přijatých dat probíhá \uv{on-demand}, při každém příjmu dat přes socket se přečte a dekóduje celý obsah příchozího UART bufferu, kde jsou následně zprávy rozděleny podle SLIP rámců a předány do bufferů jednotlivých socketů. Driver také shromažďuje odchozí zprávy ze socketů v kruhové frontě a nárazově je odesílá přes UART. Velikost odchozí fronty určuje konstanta \command{SLIP_DR_OUT_BUFF_SIZE}.
+
+\begin{figure}[htp]
+	\centering
+	\includegraphics[width=0.8\linewidth,height=0.6\textheight,
+	keepaspectratio]{img/generated/slip-driver-state}
+	\caption{Stavový automat příjmu rámců SLIP driveru}
+	\label{fig:slip-state}
+\end{figure}
+
+Stavový automat příjmu si drží kontext mezi jednotlivými čteními UARTu, takže rámec rozdělený do více bloků se dekóduje celý. Po ukončení rámce driver ověří délky hlaviček IPv4/UDP a kontrolní součet IPv4 a podle cílové adresy vybere vázaný socket, poškozený rámec zahodí celý. Příjem i odesílání posouvá \command{Run_Driver_Step()} volaný ze socketových operací a po každém kroku vysype odchozí frontu do UARTu. Driver otevírá \command{DEV:uart/0} a nastavuje 115200~bit/s, 8 bitů, bez parity a bez blokování.
+

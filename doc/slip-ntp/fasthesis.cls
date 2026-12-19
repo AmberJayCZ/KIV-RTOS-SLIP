@@ -167,6 +167,7 @@
 \RequirePackage[p, cochineal]{newtx} % <== applicable are also: libertine, ebgaramond, vvarbb
 \RequirePackage[cochineal]{newtxmath}
 \RequirePackage[final, protrusion=true, kerning=true, babel=true, stretch=10, shrink=10, nopatch=item]{microtype} 
+\RequirePackage{scrextend}
 
 % conditional loading of the package for the czech quotes
 \ifx\FASThesis@lang\c@czech%

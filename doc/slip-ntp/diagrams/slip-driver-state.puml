@@ -1,0 +1,21 @@
+@startuml
+hide empty description
+
+state "Sběr rámce" as Collecting
+state "Escapovaný byte" as Escaped
+state "Zahazování" as Ignored
+
+[*] --> Collecting
+
+Collecting --> Collecting : jiný byte (append do rx_frame)
+Collecting --> Escaped : ESC
+Collecting --> Ignored : rx_frame plný
+Collecting --> [*] : END (validní rámec)
+
+Escaped --> Collecting : ESC_END (append END)\nESC_ESC (append ESC)\nEND (zrušit rámec)
+Escaped --> Ignored : neznámý byte
+
+Ignored --> Ignored : jiný byte
+Ignored --> Collecting : END (reset)
+
+@enduml
