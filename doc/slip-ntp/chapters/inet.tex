@@ -6,6 +6,10 @@ Zadání specifikuje podporu minimalistických implementací protokolů IPv4 a U
 
 IPv4 hlavičky mají pevnou velikost 20 bytů, volitelné Options nejsou podporovány a pakety, které je obsahují, jsou ignorovány. UDP hlavičky jsou implementovány v plném rozsahu.
 
+Z IPv4 se používají pole verze, IHL, celková délka, TTL, protokol, kontrolní součet, zdrojová adresa a cílová adresa. Ověřuje se verze, pevná délka hlavičky, celková délka, transportní protokol a kontrolní součet. Fragmentace ani QoS nejsou implementovány, pole pro fragmentaci a QoS se ignorují a pakety s volitelnými hlavičkami se odmítají.
+
+UDP hlavička obsahuje zdrojový a cílový port, délku a kontrolní součet. Ověřuje se shoda délek s IPv4 a při odesílání je kontrolní součet UDP ve výchozím stavu nulový, při příjmu se neověřuje. Podporovány jsou pouze IPv4 a UDP, TCP, ICMP ani jiné protokoly implementovány nejsou.
+
 \section{Kontejner IP adres}
 
 Typ \command{TIP_Address_Container} je obecná struktura pro práci s IP adresami u socketů. Obsahuje port, verzi IP a pole bytů pro adresu. Skutečná uložená adresa musí odpovídat deklarované verzi IP, driver verzi IP považuje za autoritativní. Příznak \command{_nbo} rozlišuje síťové pořadí bytů, porty se převádějí funkcí \command{HToN_Port()}.
