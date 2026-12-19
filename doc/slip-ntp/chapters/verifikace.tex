@@ -1,7 +1,11 @@
 \chapter{Verifikace}
 
+Ověření probíhá na \product{Raspberry Pi} a na hostiteli s operačním systémem
+\product{Linux}.
 
-Ověření probíhá na Raspberry Pi s kernelovým obrazem \command{sources/build/kernel.img} a na hostiteli s operačním systémem \product{Linux}. GPIO14 (TXD) se propojí s RXD USB-UART adaptéru, GPIO15 (RXD) s TXD a GND s GND.
+Během vývoje jsme ověření opakovali automatickými skripty i ručně.
+Nejprve jsme použili simulovaný NTP server v Pythonu, později
+skutečný server \product{chrony}.
 
 \begin{figure}[htp]
 	\centering
@@ -11,8 +15,33 @@ Ověření probíhá na Raspberry Pi s kernelovým obrazem \command{sources/buil
 	\label{fig:verification-topology}
 \end{figure}
 
-
-Na hostiteli se sériový port připojí jako neskomprimovaný SLIP rychlostí 115200~bit/s příkazem \command{slattach -L -p slip -s 115200 /dev/ttyUSB0}, rozhraní \command{sl0} se nastaví na \command{192.168.0.1/24} a zapne se. Potom se na adrese \command{192.168.0.1} a portu UDP 123 spustí NTP odpovídač.
-
-Raspberry Pi se resetuje a na OLED se sledují stavové hlášky při otevírání a konfiguraci \command{DEV:slip}. Po úspěchu se vypíše datum \command{YYYY-MM-DD} a čas \command{HH:MM:SS UTC}, který se porovná s časem hostitele. Volitelně lze na hostiteli zachytit provoz příkazem \command{tcpdump -i sl0 -nn 'udp port 123'}: požadavek z \command{192.168.0.2:12345} na \command{192.168.0.1:123} a odpověď opačným směrem musí mít správný kontrolní součet IPv4 a odpověď musí vracet původní timestamp požadavku. Po ověření se rozhraní \command{sl0} odstraní příkazem \command{ip link del sl0}.
-
+Následující kroky popisují ruční ověření s \product{chrony} na hostiteli
+\footnote{Příkazy spouštějte jako \term{root}}\footnote{Celý postup závisí
+	na konkrétním síťovém nastavení
+a může vyžadovat přizpůsobení danému stroji.}:
+\begin{enumerate}
+	\item Sestavte kernel a nahrajte jej.
+	\item Na hostiteli připojte sériový port na pozadí příkazem
+		\command{slattach -L -p slip -s 115200 /dev/ttyUSB0 &}.
+	\item Nastavte a zapněte rozhraní \command{sl0} příkazy
+		\command{ip addr add 192.168.0.1/24 dev sl0} a
+		\command{ip link set sl0 up}.
+	\item Je-li na hostiteli aktivní firewall,
+		povolte na \command{sl0} příchozí UDP port 123.
+	\item Spusťte službu \command{chronyd} (např. jako
+		\command{systemctl start chrony}) a povolte jí odpovídat síti
+		\command{192.168.0.0/24}, například příkazem
+		\command{chronyc allow 192.168.0.0/24}. Ověřte, že je
+		synchronizovaný a poslouchá na UDP
+		portu 123, jinak klient odpověď odmítne.
+	\item Na OLED sledujte stavové hlášky při otevírání a konfiguraci
+		\command{DEV:slip}. Po synchronizaci se vypíše datum
+		\command{YYYY-MM-DD} a čas \command{HH:MM:SS UTC}.
+	\item Porovnejte zobrazený čas s časem hostitele.
+	\item Volitelně zachyťte provoz příkazem
+		\command{tcpdump -i sl0 -nn 'udp port 123'} a zkontrolujte požadavek z
+		\command{192.168.0.2:12345} na \command{192.168.0.1:123}, odpověď
+		opačným směrem, kontrolní součet IPv4 a vrácený původní timestamp.
+	\item Ukončete \command{slattach} příkazem \command{pkill -x slattach}.
+		Tím zanikne i rozhraní \command{sl0}.
+\end{enumerate}
